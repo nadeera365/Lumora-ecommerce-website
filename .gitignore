@@ -1,0 +1,9 @@
+# This file keeps generated and local files out of source control.
+node_modules/
+.next/
+out/
+dist/
+.env
+.env*.local
+npm-debug.log*
+*.tsbuildinfo
