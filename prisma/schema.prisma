@@ -1,0 +1,196 @@
+// This schema defines the Lumora PostgreSQL data model and Prisma relations.
+generator client {
+  provider = "prisma-client-js"
+}
+
+// This datasource uses only the validated PostgreSQL database environment variable.
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// This enum identifies application authorization roles.
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+// This enum defines the supported customer genders.
+enum Gender {
+  MEN
+  WOMEN
+  UNISEX
+}
+
+// This enum limits the catalog to clothing categories.
+enum Category {
+  TSHIRTS
+  SHIRTS
+  DRESSES
+  PANTS
+  HOODIES
+  OUTERWEAR
+}
+
+// This enum defines supported clothing sizes.
+enum Size {
+  XS
+  S
+  M
+  L
+  XL
+  XXL
+}
+
+// This enum defines fulfillment status transitions.
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+// This enum limits checkout to the approved payment methods.
+enum PaymentMethod {
+  COD
+  PAYHERE
+}
+
+// This enum defines server-owned payment status.
+enum PaymentStatus {
+  UNPAID
+  PAID
+  FAILED
+}
+
+// This model stores customer and admin accounts without IP or device fields.
+model User {
+  id                  String          @id @default(cuid())
+  name                String
+  email               String          @unique
+  phone               String?
+  address             String?
+  city                String?
+  passwordHash        String
+  role                UserRole        @default(CUSTOMER)
+  isActive            Boolean         @default(true)
+  failedLoginAttempts Int             @default(0)
+  lockedUntil         DateTime?
+  totpSecret          String?
+  totpEnabled         Boolean         @default(false)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+  orders              Order[]
+  cartItems           CartItem[]
+  auditLogs           AdminAuditLog[] @relation("AuditActor")
+}
+
+// This model stores clothing products that contain purchasable size variants.
+model Product {
+  id          String           @id @default(cuid())
+  slug        String           @unique
+  name        String
+  description String
+  category    Category
+  gender      Gender
+  image       String
+  images      String[]         @default([])
+  priceLkr    Int
+  isFeatured  Boolean          @default(false)
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  variants    ProductVariant[]
+  orderItems  OrderItem[]
+}
+
+// This model stores stock and whole-LKR pricing for one product size.
+model ProductVariant {
+  id         String      @id @default(cuid())
+  productId  String
+  size       Size
+  sku        String      @unique
+  priceLkr   Int
+  stock      Int         @default(0)
+  isActive   Boolean     @default(true)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@unique([productId, size])
+  @@index([productId])
+}
+
+// This model stores one authenticated customer's selected variant and quantity.
+model CartItem {
+  id        String         @id @default(cuid())
+  userId    String
+  variantId String
+  quantity  Int
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, variantId])
+  @@index([userId])
+}
+
+// This model stores server-calculated order totals and fulfillment state.
+model Order {
+  id            String        @id @default(cuid())
+  orderNo       String        @unique
+  userId        String?
+  customerName  String
+  email         String
+  phone         String
+  address       String
+  city          String
+  totalLkr      Int
+  status        OrderStatus   @default(PENDING)
+  paymentMethod PaymentMethod
+  paymentStatus PaymentStatus @default(UNPAID)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  user          User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items         OrderItem[]
+}
+
+// This model snapshots purchased product and variant details for an order.
+model OrderItem {
+  id        String         @id @default(cuid())
+  orderId   String
+  productId String
+  variantId String
+  name      String
+  size      Size
+  priceLkr  Int
+  quantity  Int
+  order     Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([variantId])
+}
+
+// This model records privacy-safe admin logins and mutations.
+model AdminAuditLog {
+  id           String   @id @default(cuid())
+  adminId      String?
+  attemptedEmail String?
+  action       String
+  resourceType String
+  resourceId   String?
+  before       Json?
+  after        Json?
+  createdAt    DateTime @default(now())
+  admin        User?    @relation("AuditActor", fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([adminId])
+  @@index([resourceType, resourceId])
+  @@index([createdAt])
+}

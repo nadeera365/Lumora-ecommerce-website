@@ -1,0 +1,20 @@
+/* This file defines Tailwind CSS v4 semantic Theme 1 design tokens. */
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--lumora-font-sans);
+  --font-serif: var(--lumora-font-serif);
+  --color-primary: #111111;
+  --color-primary-foreground: #FFFFFF;
+  --color-background: #FAF9F6;
+  --color-surface: #FFFFFF;
+  --color-accent: #B88655;
+  --color-muted: #6B6862;
+  --color-border: #E6E3DC;
+  --color-success: #15803D;
+  --color-success-bg: #DCFCE7;
+  --color-warning: #B45309;
+  --color-warning-bg: #FEF3C7;
+  --color-danger: #BE123C;
+  --color-danger-bg: #FFE4E6;
+}
