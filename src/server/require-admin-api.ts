@@ -2,6 +2,7 @@
 import { Prisma } from "@prisma/client";
 import { fail } from "@/lib/api-response";
 import { ForbiddenError, requireAdmin, UnauthorizedError, type CurrentUser } from "@/server/guards";
+export { rejectCrossOrigin } from "@/server/origin";
 
 // This function returns an active 2FA-enabled administrator or a standard denial response.
 export async function authorizeAdminApi(): Promise<{ admin: CurrentUser } | { response: Response }> {
@@ -13,16 +14,6 @@ export async function authorizeAdminApi(): Promise<{ admin: CurrentUser } | { re
     if (error instanceof ForbiddenError) return { response: fail("FORBIDDEN", "Administrator access is required.", 403) };
     throw error;
   }
-}
-
-// This function rejects state-changing requests whose Origin header does not match the app origin.
-export function rejectCrossOrigin(request: Request): Response | null {
-  const origin = request.headers.get("origin");
-  if (!origin) return null;
-  // This block collects the configured app origin and the request's own origin as allowed values.
-  const allowed = new Set<string>([new URL(request.url).origin]);
-  try { if (process.env.NEXT_PUBLIC_APP_URL) allowed.add(new URL(process.env.NEXT_PUBLIC_APP_URL).origin); } catch { /* invalid configured URL is ignored */ }
-  return allowed.has(origin) ? null : fail("FORBIDDEN", "Cross-origin requests are not allowed.", 403);
 }
 
 // This function maps Prisma and unexpected errors to safe, non-leaking API responses.
