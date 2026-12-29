@@ -53,7 +53,7 @@ export async function writeAdminAuditLog(input: AdminAuditInput): Promise<void> 
   const sanitizedDetails = sanitizeAuditDetails(input.details ?? {});
   await prisma.adminAuditLog.create({
     data: {
-      actorId: input.adminId ?? null,
+      adminId: input.adminId ?? null,
       attemptedEmail: input.attemptedEmail ?? null,
       action: input.action,
       resourceType: input.entityType,

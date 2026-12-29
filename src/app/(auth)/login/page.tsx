@@ -2,11 +2,13 @@
 
 // This page signs customers in through the server-owned authentication endpoint.
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input } from "@/components/ui";
 
 // This component validates credentials and displays safe API errors.
 export default function LoginPage() {
+  const router = useRouter();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // This handler sends credentials only to the login route and follows success on the server response.
@@ -15,7 +17,7 @@ export default function LoginPage() {
     const form = new FormData(event.currentTarget);
     const response = await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
     const result = await response.json();
-    if (response.ok) window.location.assign("/account");
+    if (response.ok) router.push("/account");
     else setError(result.error?.message ?? "Unable to sign in. Please try again.");
     setBusy(false);
   }

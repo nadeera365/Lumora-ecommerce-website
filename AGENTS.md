@@ -61,4 +61,5 @@ Follow the approved roadmap strictly one module at a time:
 
 ## 8. Mandatory Automated Testing
 - Every module must include automated Vitest unit and/or integration tests under `tests/`.
+- Every UI module must include component and form interaction tests in `*.ui.test.tsx` files using React Testing Library, alongside backend/API tests.
 - `npm test` must pass with zero failures before completing any module.

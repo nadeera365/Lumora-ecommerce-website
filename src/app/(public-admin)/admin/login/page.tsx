@@ -3,10 +3,12 @@
 // This page handles password login, first-time TOTP enrollment, and admin verification.
 import { useState, type FormEvent } from "react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input } from "@/components/ui";
 
 // This component advances through the server-controlled administrator 2FA steps.
 export default function AdminLoginPage() {
+  const router = useRouter();
   const [stage, setStage] = useState<"credentials" | "setup" | "verify">("credentials");
   const [enrollment, setEnrollment] = useState<{ qrDataUrl: string; manualKey: string } | null>(null);
   const [email, setEmail] = useState("");
@@ -23,7 +25,7 @@ export default function AdminLoginPage() {
     const result = await response.json();
     if (response.ok && result.data?.requires2faSetup) { setEnrollment({ qrDataUrl: result.data.qrDataUrl, manualKey: result.data.manualKey }); setStage("setup"); }
     else if (response.ok && result.data?.requires2fa) setStage("verify");
-    else if (response.ok) window.location.assign("/admin");
+    else if (response.ok) router.push("/admin");
     else setError(result.error?.message ?? "Unable to authenticate administrator.");
     setBusy(false);
   }
@@ -35,7 +37,7 @@ export default function AdminLoginPage() {
       ? await fetch("/api/auth/admin/2fa/confirm", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ totpCode: code }) })
       : await fetch("/api/auth/admin/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password, totpCode: code }) });
     const result = await response.json();
-    if (response.ok && (stage === "setup" || result.data?.role === "ADMIN")) window.location.assign("/admin");
+    if (response.ok && (stage === "setup" || result.data?.role === "ADMIN")) router.push("/admin");
     else setError(result.error?.message ?? "The authenticator code was not accepted.");
     setBusy(false);
   }

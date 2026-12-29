@@ -80,6 +80,18 @@ describe("module 1B auth API", () => {
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "ADMIN_LOGIN_SUCCESS" }));
   });
 
+  it("logs unknown-email admin login attempts without an admin ID or metadata", async () => {
+    const { POST } = await import("@/app/api/auth/admin/login/route");
+    mocks.findUnique.mockResolvedValue(null);
+    const response = await POST(request({ email: "unknown@example.com", password: "WrongPassword1!" }));
+    expect(response.status).toBe(401);
+    expect(mocks.audit).toHaveBeenCalledWith({
+      attemptedEmail: "unknown@example.com",
+      action: "ADMIN_LOGIN_FAILED",
+      entityType: "User",
+    });
+  });
+
   it("confirms admin 2FA enrollment from the short-lived challenge cookie", async () => {
     const { POST } = await import("@/app/api/auth/admin/2fa/confirm/route");
     mocks.readCookie.mockResolvedValue("challenge-token");

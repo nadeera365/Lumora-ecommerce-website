@@ -95,6 +95,9 @@ model Product {
   category    Category
   gender      Gender
   image       String
+  images      String[]         @default([])
+  priceLkr    Int
+  isFeatured  Boolean          @default(false)
   isActive    Boolean          @default(true)
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
@@ -107,6 +110,7 @@ model ProductVariant {
   id         String      @id @default(cuid())
   productId  String
   size       Size
+  sku        String      @unique
   priceLkr   Int
   stock      Int         @default(0)
   isActive   Boolean     @default(true)
@@ -176,7 +180,7 @@ model OrderItem {
 // This model records privacy-safe admin logins and mutations.
 model AdminAuditLog {
   id           String   @id @default(cuid())
-  actorId      String?
+  adminId      String?
   attemptedEmail String?
   action       String
   resourceType String
@@ -184,9 +188,9 @@ model AdminAuditLog {
   before       Json?
   after        Json?
   createdAt    DateTime @default(now())
-  actor        User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  admin        User?    @relation("AuditActor", fields: [adminId], references: [id], onDelete: SetNull)
 
-  @@index([actorId])
+  @@index([adminId])
   @@index([resourceType, resourceId])
   @@index([createdAt])
 }

@@ -2,11 +2,13 @@
 
 // This page creates customer accounts through the validated registration endpoint.
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input } from "@/components/ui";
 
 // This component submits customer details and reports validation or conflict errors.
 export default function RegisterPage() {
+  const router = useRouter();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // This handler posts the form to the backend without persisting credentials in browser storage.
@@ -15,7 +17,7 @@ export default function RegisterPage() {
     const form = new FormData(event.currentTarget);
     const response = await fetch("/api/auth/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: form.get("name"), email: form.get("email"), password: form.get("password"), confirmPassword: form.get("confirmPassword") }) });
     const result = await response.json();
-    if (response.ok) window.location.assign("/account");
+    if (response.ok) router.push("/account");
     else setError(result.error?.message ?? "Unable to create your account.");
     setBusy(false);
   }
