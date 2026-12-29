@@ -35,12 +35,13 @@ export function ShopCatalogClient({ initialParams = {} }: { initialParams?: Reco
     setError("");
     fetch(`/api/products${requestQuery ? `?${requestQuery}` : ""}`)
       .then(async (response) => {
-        const body = await response.json();
-        if (!response.ok || !body.success) throw new Error(body.error?.message ?? "Unable to load clothing.");
+        // This parse guard avoids surfacing raw JSON syntax errors to shoppers.
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body?.success) throw new Error(body?.error?.message ?? "Unable to load clothing.");
         return body.data as CatalogResponse;
       })
       .then((data) => { if (active) { setItems(data.items); setTotal(data.total); } })
-      .catch((requestError: unknown) => { if (active) { setItems([]); setTotal(0); setError(requestError instanceof Error ? requestError.message : "Unable to load clothing."); } })
+      .catch((requestError: unknown) => { if (active) { setItems([]); setTotal(0); setError(requestError instanceof Error && !(requestError instanceof TypeError) ? requestError.message : "Unable to load clothing. Please try again."); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [requestQuery]);

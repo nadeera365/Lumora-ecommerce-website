@@ -122,6 +122,6 @@ describe("Module 2A product API", () => {
         { ...validPayload.variants[1], priceLkr: validPayload.priceLkr },
       ] },
     }) }));
-    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ adminId: "admin-1", action: "PRODUCT_CREATED", entityType: "Product", entityId: "product-1" }));
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ adminId: "admin-1", action: "PRODUCT_CREATED", entityType: "Product", entityId: "product-1" }), expect.anything());
   });
 });

@@ -2,7 +2,7 @@
 
 // This file manages product loading, filtering, edit, and archive actions for admins.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Image from "next/image";
+import { SafeImage } from "@/components/shop/SafeImage";
 import { Badge, Button, EmptyState, Input, Modal, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { formatLkr } from "@/lib/currency";
 import { ProductFormModal, type AdminProduct } from "./ProductFormModal";
@@ -20,6 +20,7 @@ export function AdminProductsClient() {
   const [editing, setEditing] = useState<AdminProduct | null>(null);
   const [archiving, setArchiving] = useState<AdminProduct | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveError, setArchiveError] = useState("");
 
   // This callback loads active and archived products from the protected admin endpoint.
   const loadProducts = useCallback(async () => {
@@ -43,13 +44,13 @@ export function AdminProductsClient() {
   // This handler archives a product through the soft-delete API and reloads the table.
   const archiveProduct = async () => {
     if (!archiving) return;
-    setArchiveBusy(true); setError("");
+    setArchiveBusy(true); setArchiveError("");
     try {
       const response = await fetch(`/api/admin/products/${archiving.id}`, { method: "DELETE" });
       if (!response.ok) { const body = await response.json().catch(() => null); throw new Error(body?.error?.message ?? "Unable to archive product."); }
       setArchiving(null);
       await loadProducts();
-    } catch (archiveError) { setError(archiveError instanceof Error ? archiveError.message : "Unable to archive product."); }
+    } catch (caught) { setArchiveError(caught instanceof Error ? caught.message : "Unable to archive product."); }
     finally { setArchiveBusy(false); }
   };
 
@@ -64,9 +65,9 @@ export function AdminProductsClient() {
       const activeVariants = product.variants.filter((variant) => variant.isActive !== false);
       const totalStock = activeVariants.reduce((total, variant) => total + variant.stock, 0);
       const lowStock = activeVariants.some((variant) => variant.stock > 0 && variant.stock <= 5);
-      return <TableRow key={product.id}><TableCell><div className="flex min-w-56 items-center gap-3"><div className="relative size-14 overflow-hidden rounded-xl border border-border bg-background">{(product.images?.[0] ?? product.image) ? <Image src={product.images?.[0] ?? product.image} alt="" fill sizes="56px" className="object-cover" /> : null}</div><div><p className="font-semibold text-muted">{product.name}</p><p className="text-xs text-muted">/{product.slug}</p></div></div></TableCell><TableCell><div className="grid justify-items-start gap-1"><Badge variant="accent">{product.category}</Badge><Badge>{product.gender}</Badge></div></TableCell><TableCell>{formatLkr(product.priceLkr)}</TableCell><TableCell><div className="flex items-center gap-2">{totalStock}{lowStock ? <Badge variant="warning">Low stock</Badge> : null}</div></TableCell><TableCell><Badge variant={product.isActive ? "success" : "default"}>{product.isActive ? "Active" : "Archived"}</Badge></TableCell><TableCell><div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => openForm(product)}>Edit</Button>{product.isActive ? <Button size="sm" variant="danger" onClick={() => setArchiving(product)}>Archive</Button> : null}</div></TableCell></TableRow>;
+      return <TableRow key={product.id}><TableCell><div className="flex min-w-56 items-center gap-3"><div className="relative size-14 overflow-hidden rounded-xl border border-border bg-background">{(product.images?.[0] ?? product.image) ? <SafeImage src={product.images?.[0] ?? product.image} alt="" fill sizes="56px" className="object-cover" /> : null}</div><div><p className="font-semibold text-muted">{product.name}</p><p className="text-xs text-muted">/{product.slug}</p></div></div></TableCell><TableCell><div className="grid justify-items-start gap-1"><Badge variant="accent">{product.category}</Badge><Badge>{product.gender}</Badge></div></TableCell><TableCell>{formatLkr(product.priceLkr)}</TableCell><TableCell><div className="flex items-center gap-2">{totalStock}{lowStock ? <Badge variant="warning">Low stock</Badge> : null}</div></TableCell><TableCell><Badge variant={product.isActive ? "success" : "default"}>{product.isActive ? "Active" : "Archived"}</Badge></TableCell><TableCell><div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => openForm(product)}>Edit</Button>{product.isActive ? <Button size="sm" variant="danger" onClick={() => { setArchiveError(""); setArchiving(product); }}>Archive</Button> : null}</div></TableCell></TableRow>;
     })}</TableBody></Table></div>}
     <ProductFormModal open={formOpen} product={editing} onClose={() => { setFormOpen(false); setEditing(null); }} onSaved={() => { void loadProducts(); }} />
-    <Modal open={Boolean(archiving)} onClose={() => setArchiving(null)} title="Archive product" description="Archived products are hidden from the storefront and can no longer be purchased." footer={<><Button variant="outline" onClick={() => setArchiving(null)}>Cancel</Button><Button variant="danger" isLoading={archiveBusy} onClick={archiveProduct}>Archive product</Button></>}><p className="text-sm text-muted">Archive <strong>{archiving?.name}</strong>?</p></Modal>
+    <Modal open={Boolean(archiving)} onClose={() => setArchiving(null)} title="Archive product" description="Archived products are hidden from the storefront and can no longer be purchased." footer={<><Button variant="outline" onClick={() => setArchiving(null)}>Cancel</Button><Button variant="danger" isLoading={archiveBusy} onClick={archiveProduct}>Archive product</Button></>}><p className="text-sm text-muted">Archive <strong>{archiving?.name}</strong>?</p>{archiveError ? <p role="alert" className="mt-3 rounded-xl border border-danger bg-danger-bg p-3 text-sm text-danger">{archiveError}</p> : null}</Modal>
   </section>;
 }

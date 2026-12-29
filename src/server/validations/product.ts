@@ -9,15 +9,28 @@ export const catalogQuerySchema = z.object({
   size: z.nativeEnum(Size).optional(),
   search: z.string().trim().max(100).optional(),
   sort: z.enum(["newest", "price_asc", "price_desc"]).default("newest"),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(12),
+  // These fields clamp oversized or malformed pagination instead of querying unbounded windows.
+  page: z.coerce.number().int().catch(1).transform((value) => Math.max(1, value)).default(1),
+  limit: z.coerce.number().int().catch(12).transform((value) => Math.min(50, Math.max(1, value))).default(12),
 }).strict();
+
+// This predicate allows only safe relative /images paths or https URLs for product images.
+export function isSafeImageUrl(value: string): boolean {
+  if (value.startsWith("/images/")) return !value.split(/[/\\]/).includes("..") && !value.includes("\\") && !/[\u0000-\u001f]/.test(value);
+  try { return new URL(value).protocol === "https:"; } catch { return false; }
+}
+
+// This helper builds a safe field-level validation message from a Zod error.
+export function describeZodError(prefix: string, error: z.ZodError): string {
+  const issue = error.issues[0];
+  return issue ? `${prefix}: ${issue.path.join(".") || "payload"} - ${issue.message}` : prefix;
+}
 
 // This schema validates a nonempty collection of unique size and SKU variants.
 const variantsSchema = z.array(z.object({
   size: z.nativeEnum(Size),
   sku: z.string().trim().min(1).max(64),
-  stock: z.number().int().min(0),
+  stock: z.number().int().min(0).max(100000),
 }).strict()).min(1).superRefine((variants, context) => {
   // This loop rejects duplicate sizes and duplicate SKUs before persistence.
   const sizes = new Set<Size>();
@@ -35,10 +48,10 @@ export const createProductSchema = z.object({
   name: z.string().trim().min(1).max(160),
   slug: z.string().trim().min(1).max(180).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   description: z.string().trim().min(1).max(5000),
-  priceLkr: z.number().int().positive(),
+  priceLkr: z.number().int().positive().max(10000000),
   category: z.nativeEnum(Category),
   gender: z.nativeEnum(Gender),
-  images: z.array(z.string().trim().min(1).max(1000)).min(1),
+  images: z.array(z.string().trim().min(1).max(1000).refine(isSafeImageUrl, "Images must be /images/... paths or https URLs.")).min(1).max(10),
   isFeatured: z.boolean().default(false),
   isActive: z.boolean().default(true),
   variants: variantsSchema,

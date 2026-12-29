@@ -29,6 +29,12 @@ function slugFromName(name: string): string {
   return name.toLowerCase().trim().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 180);
 }
 
+// This helper accepts only safe relative /images paths or https URLs for product images.
+function isSafeImage(value: string): boolean {
+  if (value.startsWith("/images/")) return !value.split(/[/\\]/).includes("..") && !value.includes("\\");
+  try { return new URL(value).protocol === "https:"; } catch { return false; }
+}
+
 // This component validates product fields and sends the exact admin API payload.
 export function ProductFormModal({ open, product, onClose, onSaved }: { open: boolean; product?: AdminProduct | null; onClose: () => void; onSaved: () => void }) {
   const editing = Boolean(product);
@@ -75,6 +81,8 @@ export function ProductFormModal({ open, product, onClose, onSaved }: { open: bo
     const images = imagesText.split(/[\n,]+/).map((image) => image.trim()).filter(Boolean);
     if (!Number.isInteger(price) || price <= 0) { setError("Price must be a positive whole LKR amount."); return; }
     if (!images.length) { setError("Add at least one product image path or URL."); return; }
+    if (!images.every(isSafeImage)) { setError("Images must be /images/... paths (no '..') or https URLs."); return; }
+    if (submitting) return;
     if (!variants.length) { setError("Add at least one size variant."); return; }
     if (new Set(variants.map((variant) => variant.size)).size !== variants.length) { setError("Each size can only be added once."); return; }
     if (variants.some((variant) => !Number.isInteger(Number(variant.stock)) || Number(variant.stock) < 0 || !variant.sku.trim())) { setError("Each size needs a SKU and a non-negative whole stock count."); return; }
@@ -82,7 +90,7 @@ export function ProductFormModal({ open, product, onClose, onSaved }: { open: bo
     setSubmitting(true); setError("");
     try {
       const response = await fetch(editing ? `/api/admin/products/${product?.id}` : "/api/admin/products", { method: editing ? "PUT" : "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
-      const body = response.status === 204 ? null : await response.json();
+      const body = response.status === 204 ? null : await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error?.message ?? "Unable to save product.");
       onSaved(); onClose();
     } catch (saveError) { setError(saveError instanceof Error ? saveError.message : "Unable to save product."); }
@@ -90,11 +98,11 @@ export function ProductFormModal({ open, product, onClose, onSaved }: { open: bo
   };
 
   return <Modal open={open} onClose={onClose} title={editing ? "Edit product" : "Add product"} description="Manage product details, images, and size inventory.">
-    <form onSubmit={submit} className="grid max-h-[70vh] gap-4 overflow-y-auto pr-1">
+    <form noValidate onSubmit={submit} className="grid max-h-[70vh] gap-4 overflow-y-auto pr-1">
       <Input label="Product name" value={name} onChange={(event) => updateName(event.target.value)} required maxLength={160} />
       <Input label="Slug" value={slug} onChange={(event) => { setSlug(event.target.value); setSlugEdited(true); }} required maxLength={180} />
       <label className="grid gap-2 text-sm font-semibold text-muted">Description<textarea className="min-h-24 rounded-xl border border-border bg-surface p-3 text-sm" value={description} onChange={(event) => setDescription(event.target.value)} required maxLength={5000} /></label>
-      <Input label="Price (whole LKR)" type="number" step="any" value={priceLkr} onChange={(event) => setPriceLkr(event.target.value)} required />
+      <Input label="Price (whole LKR)" type="number" min="1" step="1" value={priceLkr} onChange={(event) => setPriceLkr(event.target.value)} required />
       <Select label="Category" value={category} onChange={(event) => setCategory(event.target.value)} options={categoryOptions} />
       <Select label="Gender" value={gender} onChange={(event) => setGender(event.target.value)} options={genderOptions} />
       <Input label="Images (comma or newline separated)" value={imagesText} onChange={(event) => setImagesText(event.target.value)} placeholder="/images/products/item.jpg" required />

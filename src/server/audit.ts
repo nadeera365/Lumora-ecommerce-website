@@ -34,7 +34,8 @@ function sanitizeAuditDetails(details: Record<string, unknown>): Prisma.JsonObje
   // This block rejects forbidden keys instead of silently persisting sensitive data.
   for (const [key, value] of Object.entries(details)) {
     const normalizedKey = key.toLowerCase().replace(/[\s-]/g, "_");
-    if (forbiddenDetailKeys.some((forbidden) => normalizedKey.includes(forbidden))) {
+    // This exact match for short keys avoids false positives such as "description" containing "ip".
+    if (normalizedKey === "ip" || forbiddenDetailKeys.some((forbidden) => forbidden !== "ip" && normalizedKey.includes(forbidden))) {
       throw new Error("Privacy-sensitive audit details are not permitted.");
     }
     if (typeof value === "object" && value !== null) {
@@ -48,10 +49,10 @@ function sanitizeAuditDetails(details: Record<string, unknown>): Prisma.JsonObje
 }
 
 // This function inserts one privacy-safe AdminAuditLog record.
-export async function writeAdminAuditLog(input: AdminAuditInput): Promise<void> {
+export async function writeAdminAuditLog(input: AdminAuditInput, client: Pick<Prisma.TransactionClient, "adminAuditLog"> = prisma): Promise<void> {
   // This block guarantees actor and resource fields are server-owned audit values.
   const sanitizedDetails = sanitizeAuditDetails(input.details ?? {});
-  await prisma.adminAuditLog.create({
+  await client.adminAuditLog.create({
     data: {
       adminId: input.adminId ?? null,
       attemptedEmail: input.attemptedEmail ?? null,

@@ -76,3 +76,64 @@ describe("AdminProductsClient", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(`/api/admin/products/${product.id}`, { method: "DELETE" }));
   });
 });
+
+// This group adds edit, unsafe-image, backend-conflict, and archive-failure coverage.
+describe("Admin product UI hardening", () => {
+  // This helper fills the minimum valid create form fields.
+  const fillCreate = async (user: ReturnType<typeof userEvent.setup>, image: string) => {
+    await user.type(screen.getByLabelText("Product name"), "Cotton Tee");
+    await user.type(screen.getByLabelText("Description"), "A soft cotton staple.");
+    await user.type(screen.getByLabelText("Price (whole LKR)"), "4500");
+    await user.type(screen.getByLabelText("Images (comma or newline separated)"), image);
+    await user.click(screen.getByRole("button", { name: "Add size variant" }));
+  };
+
+  it("submits an edit as PUT to the product id endpoint", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    render(<ProductFormModal open product={product} onClose={vi.fn()} onSaved={onSaved} />);
+    await user.clear(screen.getByLabelText("Price (whole LKR)"));
+    await user.type(screen.getByLabelText("Price (whole LKR)"), "5000");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(`/api/admin/products/${product.id}`, expect.objectContaining({ method: "PUT" })));
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string)).toMatchObject({ priceLkr: 5000, slug: "cotton-tee" });
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
+  it("rejects unsafe image URLs and path traversal before calling the API", async () => {
+    const user = userEvent.setup();
+    render(<ProductFormModal open onClose={vi.fn()} onSaved={vi.fn()} />);
+    await fillCreate(user, "javascript:alert(1)");
+    await user.click(screen.getByRole("button", { name: "Create product" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Images must be");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects duplicate sizes on submit", async () => {
+    const user = userEvent.setup();
+    render(<ProductFormModal open product={{ ...product, variants: [{ size: "S", sku: "A", stock: 1 }, { size: "S", sku: "B", stock: 1 }] }} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Each size can only be added once");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("shows a backend 409 conflict message inside the modal and keeps it open", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ success: false, error: { code: "CONFLICT", message: "A product slug or variant SKU already exists." } }) } as Response);
+    render(<ProductFormModal open onClose={onClose} onSaved={vi.fn()} />);
+    await fillCreate(user, "/images/products/tee.jpg");
+    await user.click(screen.getByRole("button", { name: "Create product" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shows an error in the archive modal when DELETE fails", async () => {
+    const user = userEvent.setup();
+    render(<AdminProductsClient />);
+    await user.click(await screen.findByRole("button", { name: "Archive" }));
+    vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({ success: false, error: { code: "INTERNAL_ERROR", message: "Unable to archive product." } }) } as Response);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive product" }));
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("Unable to archive product.");
+  });
+});

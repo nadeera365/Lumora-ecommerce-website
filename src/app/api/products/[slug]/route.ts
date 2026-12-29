@@ -14,7 +14,8 @@ export async function GET(_request: Request, context: { params: Promise<{ slug: 
   // This query excludes archived records and limits the variant response to public inventory fields.
   const product = await prisma.product.findFirst({
     where: { slug, isActive: true },
-    include: {
+    select: {
+      id: true, slug: true, name: true, description: true, category: true, gender: true, image: true, images: true, priceLkr: true, isFeatured: true,
       variants: {
         where: { isActive: true },
         orderBy: { size: "asc" },

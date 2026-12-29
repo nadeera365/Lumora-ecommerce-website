@@ -1,5 +1,5 @@
 // This file renders one active clothing product in catalog and featured grids.
-import Image from "next/image";
+import { SafeImage } from "./SafeImage";
 import Link from "next/link";
 import { Badge, Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui";
 import { formatLkr } from "@/lib/currency";
@@ -28,7 +28,7 @@ export function ProductCard({ product }: { product: ShopProduct }) {
     <Card className="overflow-hidden">
       <Link href={`/product/${product.slug}`} aria-label={`View ${product.name}`} className="block">
         <div className="relative aspect-[3/4] bg-background">
-          <Image src={image} alt={product.name} fill sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" className="object-cover" />
+          <SafeImage src={image} alt={product.name} fill sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" className="object-cover" />
         </div>
       </Link>
       <CardHeader className="pb-3">

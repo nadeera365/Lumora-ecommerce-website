@@ -1,10 +1,9 @@
 // This route updates or soft-archives a product for authorized administrators.
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { fail, ok } from "@/lib/api-response";
 import { writeAdminAuditLog } from "@/server/audit";
-import { authorizeAdminApi } from "@/server/require-admin-api";
-import { updateProductSchema } from "@/server/validations/product";
+import { authorizeAdminApi, mapProductError, rejectCrossOrigin } from "@/server/require-admin-api";
+import { describeZodError, updateProductSchema } from "@/server/validations/product";
 import { z } from "zod";
 
 // This schema validates product identifiers supplied in the route path.
@@ -17,8 +16,11 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   if ("response" in authorization) return authorization.response;
   const { id } = await context.params;
   if (!idSchema.safeParse(id).success) return fail("VALIDATION_ERROR", "Product identifier is invalid.", 400);
+  // This check blocks cross-origin state-changing requests.
+  const crossOrigin = rejectCrossOrigin(request);
+  if (crossOrigin) return crossOrigin;
   const parsed = updateProductSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return fail("VALIDATION_ERROR", "Product updates are invalid.", 400);
+  if (!parsed.success) return fail("VALIDATION_ERROR", describeZodError("Product updates are invalid", parsed.error), 400);
   const payload = parsed.data;
   // This query loads the before snapshot used for existence checks and audit history.
   const before = await prisma.product.findUnique({ where: { id }, include: { variants: { orderBy: { size: "asc" } } } });
@@ -58,35 +60,42 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
         // This block keeps every active size variant aligned to a changed product price.
         await transaction.productVariant.updateMany({ where: { productId: id, isActive: true }, data: { priceLkr: updated.priceLkr } });
       }
-      return transaction.product.findUniqueOrThrow({ where: { id }, include: { variants: { orderBy: { size: "asc" } } } });
+      const result = await transaction.product.findUniqueOrThrow({ where: { id }, include: { variants: { orderBy: { size: "asc" } } } });
+      // This audit event includes safe before and after snapshots inside the same transaction.
+      await writeAdminAuditLog({ adminId: authorization.admin.id, action: "PRODUCT_UPDATED", entityType: "Product", entityId: id, details: { before, after: result } as unknown as Record<string, unknown> }, transaction);
+      return result;
     });
-    // This audit event includes safe before and after product snapshots.
-    await writeAdminAuditLog({ adminId: authorization.admin.id, action: "PRODUCT_UPDATED", entityType: "Product", entityId: id, details: { before, after: product } as unknown as Record<string, unknown> });
     return ok(product);
   } catch (error) {
-    // This branch maps duplicate slugs and SKUs to a safe conflict response.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return fail("CONFLICT", "A product slug or variant SKU already exists.", 409);
-    return fail("INTERNAL_ERROR", "Unable to update product.", 500);
+    // This branch maps conflicts, missing rows, and unexpected failures to safe responses.
+    return mapProductError(error, "Unable to update product.");
   }
 }
 
 // This handler archives a product instead of deleting order-linked catalog data.
-export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   // This block enforces administrator access and validates the target identifier.
   const authorization = await authorizeAdminApi();
   if ("response" in authorization) return authorization.response;
   const { id } = await context.params;
   if (!idSchema.safeParse(id).success) return fail("VALIDATION_ERROR", "Product identifier is invalid.", 400);
+  // This check blocks cross-origin state-changing requests.
+  const crossOrigin = rejectCrossOrigin(request);
+  if (crossOrigin) return crossOrigin;
   // This query retrieves the snapshot required for a safe archive audit event.
   const before = await prisma.product.findUnique({ where: { id }, include: { variants: { orderBy: { size: "asc" } } } });
   if (!before) return fail("NOT_FOUND", "Product was not found.", 404);
-  // This transaction disables the product and every active variant.
-  const after = await prisma.$transaction(async (transaction) => {
-    const archived = await transaction.product.update({ where: { id }, data: { isActive: false } });
-    await transaction.productVariant.updateMany({ where: { productId: id, isActive: true }, data: { isActive: false } });
-    return archived;
-  });
-  // This audit event records the archive state transition without request metadata.
-  await writeAdminAuditLog({ adminId: authorization.admin.id, action: "PRODUCT_ARCHIVED", entityType: "Product", entityId: id, details: { before, after } as unknown as Record<string, unknown> });
-  return new Response(null, { status: 204 });
+  try {
+    // This transaction disables the product and every active variant, then audits atomically.
+    await prisma.$transaction(async (transaction) => {
+      const archived = await transaction.product.update({ where: { id }, data: { isActive: false } });
+      await transaction.productVariant.updateMany({ where: { productId: id, isActive: true }, data: { isActive: false } });
+      // This audit event records the archive state transition without request metadata.
+      await writeAdminAuditLog({ adminId: authorization.admin.id, action: "PRODUCT_ARCHIVED", entityType: "Product", entityId: id, details: { before, after: archived } as unknown as Record<string, unknown> }, transaction);
+    });
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    // This branch maps Prisma errors to safe responses without leaking details.
+    return mapProductError(error, "Unable to archive product.");
+  }
 }

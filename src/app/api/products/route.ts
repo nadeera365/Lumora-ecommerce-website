@@ -31,9 +31,13 @@ export async function GET(request: Request) {
       orderBy,
       skip: (page - 1) * limit,
       take: limit,
-      include: { variants: { where: { isActive: true }, orderBy: { size: "asc" } } },
+      // This explicit select exposes only public catalog fields.
+      select: {
+        id: true, slug: true, name: true, description: true, category: true, gender: true, image: true, images: true, priceLkr: true, isFeatured: true,
+        variants: { where: { isActive: true }, orderBy: { size: "asc" }, select: { id: true, size: true, stock: true, priceLkr: true } },
+      },
     }),
     prisma.product.count({ where }),
   ]);
-  return ok({ items, page, limit, total });
+  return ok({ items, page, limit, pageSize: limit, total });
 }

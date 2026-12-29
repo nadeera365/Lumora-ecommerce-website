@@ -1,7 +1,7 @@
 "use client";
 
 // This file renders product imagery, size availability, quantity, and cart placeholder.
-import Image from "next/image";
+import { SafeImage } from "./SafeImage";
 import { useState } from "react";
 import { Badge, Button } from "@/components/ui";
 import { formatLkr } from "@/lib/currency";
@@ -25,8 +25,8 @@ export function ProductDetailClient({ product }: { product: ProductDetail }) {
   const addToCart = () => setNotice("Cart integration will be available soon.");
   return <div className="grid gap-10 lg:grid-cols-2">
     <section aria-label="Product images" className="grid gap-4">
-      <div className="relative aspect-[3/4] overflow-hidden rounded-2xl border border-border bg-surface"><Image src={activeImage} alt={product.name} fill priority sizes="(max-width: 1024px) 100vw, 50vw" className="object-cover" /></div>
-      {images.length > 1 ? <div className="flex gap-3" aria-label="Image thumbnails">{images.map((image, index) => <button type="button" key={`${image}-${index}`} aria-label={`Show image ${index + 1}`} aria-pressed={image === activeImage} onClick={() => setActiveImage(image)} className={`relative aspect-[3/4] w-20 overflow-hidden rounded-xl border ${image === activeImage ? "border-accent" : "border-border"}`}><Image src={image} alt="" fill sizes="80px" className="object-cover" /></button>)}</div> : null}
+      <div className="relative aspect-[3/4] overflow-hidden rounded-2xl border border-border bg-surface"><SafeImage src={activeImage} alt={product.name} fill priority sizes="(max-width: 1024px) 100vw, 50vw" className="object-cover" /></div>
+      {images.length > 1 ? <div className="flex gap-3" aria-label="Image thumbnails">{images.map((image, index) => <button type="button" key={`${image}-${index}`} aria-label={`Show image ${index + 1}`} aria-pressed={image === activeImage} onClick={() => setActiveImage(image)} className={`relative aspect-[3/4] w-20 overflow-hidden rounded-xl border ${image === activeImage ? "border-accent" : "border-border"}`}><SafeImage src={image} alt="" fill sizes="80px" className="object-cover" /></button>)}</div> : null}
     </section>
     <section className="grid content-start gap-6">
       <div className="flex flex-wrap gap-2"><Badge variant="accent">{product.category}</Badge><Badge>{product.gender}</Badge><Badge variant={product.variants.some((item) => item.stock > 0) ? "success" : "danger"}>{product.variants.some((item) => item.stock > 0) ? "In stock" : "Out of stock"}</Badge></div>

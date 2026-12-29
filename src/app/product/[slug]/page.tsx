@@ -11,7 +11,7 @@ type ProductPageProps = { params: Promise<{ slug: string }> };
 export default async function ProductPage({ params }: ProductPageProps) {
   // This query loads an active product and only active variant fields used by shoppers.
   const { slug } = await params;
-  const product = await prisma.product.findFirst({ where: { slug, isActive: true }, include: { variants: { where: { isActive: true }, orderBy: { size: "asc" }, select: { id: true, size: true, stock: true, priceLkr: true } } } });
+  const product = await prisma.product.findFirst({ where: { slug, isActive: true }, select: { id: true, slug: true, name: true, description: true, category: true, gender: true, image: true, images: true, priceLkr: true, isFeatured: true, variants: { where: { isActive: true }, orderBy: { size: "asc" }, select: { id: true, size: true, stock: true, priceLkr: true } } } });
   if (!product) notFound();
   return <div className="min-h-screen bg-background text-muted"><Header /><main className="mx-auto max-w-[1240px] px-6 py-12"><ProductDetailClient product={product} /></main><Footer /></div>;
 }
