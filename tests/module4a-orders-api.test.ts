@@ -1,6 +1,7 @@
 // This suite validates Module 4A order Zod schemas, atomic stock-decrement transactions, IDOR protection, and admin RBAC/audit.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // This hoisted mock set isolates Prisma transactions, session guards, and audit logging.
@@ -165,6 +166,24 @@ describe("Module 4A strict order Zod validation", () => {
 });
 
 describe("Module 4A POST /api/orders atomic stock decrement & server totals", () => {
+  // This case verifies unauthenticated order creation returns 401 before payload validation or stock queries.
+  it("returns 401 and does not run $transaction or touch stock when unauthenticated", async () => {
+    const { POST } = await import("@/app/api/orders/route");
+
+    const validRes = await POST(jsonRequest("http://localhost/api/orders", "POST", validOrderPayload));
+    expect(validRes.status).toBe(401);
+    expect((await validRes.json()).error?.code).toBe("UNAUTHORIZED");
+
+    // Malformed payloads from unauthenticated callers also fail closed with 401 before validation.
+    const invalidRes = await POST(jsonRequest("http://localhost/api/orders", "POST", { items: [] }));
+    expect(invalidRes.status).toBe(401);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.variantFindMany).not.toHaveBeenCalled();
+    expect(mocks.variantUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.orderCreate).not.toHaveBeenCalled();
+    expect(mocks.cartDeleteMany).not.toHaveBeenCalled();
+  });
+
   // This case verifies server-computed whole-LKR totals inside $transaction, snapshots, and cart cleanup.
   it("computes whole-LKR totals strictly from DB inside $transaction and clears authenticated cart items", async () => {
     mocks.getCurrentUser.mockResolvedValueOnce({ id: "cust_1", role: "CUSTOMER", isActive: true });
@@ -233,6 +252,7 @@ describe("Module 4A POST /api/orders atomic stock decrement & server totals", ()
 
   // This case verifies concurrent overselling race (updateMany count: 0) aborts with 409 Conflict.
   it("returns 409 Conflict and rolls back without creating an order when stock decrement fails", async () => {
+    mocks.getCurrentUser.mockResolvedValueOnce({ id: "cust_1", role: "CUSTOMER", isActive: true });
     mocks.variantFindMany.mockResolvedValueOnce([makeDbVariant({ id: "var_tee_m", stock: 1 })]);
     mocks.variantUpdateMany.mockResolvedValueOnce({ count: 0 });
 
@@ -244,8 +264,69 @@ describe("Module 4A POST /api/orders atomic stock decrement & server totals", ()
     expect(mocks.cartDeleteMany).not.toHaveBeenCalled();
   });
 
+  // This case verifies concurrent Promise.all checkout attempts for the final unit allow only one 201 and reject the second with 409.
+  it("prevents overselling under concurrent Promise.all order attempts for the final stock unit", async () => {
+    let availableStock = 1;
+    const singleUnitPayload = {
+      ...validOrderPayload,
+      items: [{ variantId: "var_tee_m", quantity: 1 }],
+    };
+
+    mocks.getCurrentUser.mockResolvedValue({ id: "cust_1", role: "CUSTOMER", isActive: true });
+    mocks.variantFindMany.mockImplementation(async () => [
+      makeDbVariant({ id: "var_tee_m", priceLkr: 4500, stock: availableStock }),
+    ]);
+    mocks.variantUpdateMany.mockImplementation(async ({ where, data }: { where: { stock: { gte: number } }; data: { stock: { decrement: number } } }) => {
+      // This conditional guard models PostgreSQL's atomic WHERE stock >= quantity decrement check.
+      if (availableStock >= where.stock.gte) {
+        availableStock -= data.stock.decrement;
+        return { count: 1 };
+      }
+      return { count: 0 };
+    });
+    mocks.orderCreate.mockResolvedValueOnce({
+      id: "ord_race_1",
+      orderNo: "LUM-20261229-RACE0001",
+      userId: "cust_1",
+      customerName: singleUnitPayload.customer.name,
+      email: singleUnitPayload.customer.email,
+      phone: singleUnitPayload.customer.phone,
+      address: singleUnitPayload.customer.address,
+      city: singleUnitPayload.customer.city,
+      totalLkr: 4500,
+      status: "PENDING",
+      paymentMethod: "COD",
+      paymentStatus: "UNPAID",
+      createdAt: new Date("2026-12-29T10:00:00Z"),
+      updatedAt: new Date("2026-12-29T10:00:00Z"),
+      items: [
+        {
+          id: "oi_race_1",
+          productId: "prod_1",
+          variantId: "var_tee_m",
+          name: "Cotton Tee",
+          size: "M",
+          priceLkr: 4500,
+          quantity: 1,
+        },
+      ],
+    });
+
+    const { POST } = await import("@/app/api/orders/route");
+    const [firstResponse, secondResponse] = await Promise.all([
+      POST(jsonRequest("http://localhost/api/orders", "POST", singleUnitPayload)),
+      POST(jsonRequest("http://localhost/api/orders", "POST", singleUnitPayload)),
+    ]);
+
+    const statuses = [firstResponse.status, secondResponse.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
+    expect(availableStock).toBe(0);
+    expect(mocks.orderCreate).toHaveBeenCalledTimes(1);
+  });
+
   // This case verifies missing or inactive products/variants are rejected cleanly with 404.
   it("rejects missing or inactive product variants with 404", async () => {
+    mocks.getCurrentUser.mockResolvedValueOnce({ id: "cust_1", role: "CUSTOMER", isActive: true });
     mocks.variantFindMany.mockResolvedValueOnce([
       makeDbVariant({ id: "var_tee_m", product: { id: "prod_1", name: "Cotton Tee", priceLkr: 4500, isActive: false } }),
     ]);
@@ -267,6 +348,28 @@ describe("Module 4A POST /api/orders atomic stock decrement & server totals", ()
 
     expect(response.status).toBe(403);
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  // This case verifies Edge middleware redirects unauthenticated /checkout requests to /login?next=/checkout while leaving APIs unredirected.
+  it("redirects unauthenticated /checkout requests to /login?next=/checkout without intercepting /api/orders or PayHere notify", async () => {
+    const { config, middleware } = await import("@/middleware");
+
+    expect(config.matcher).toContain("/checkout");
+    expect(config.matcher).toContain("/checkout/:path*");
+
+    const checkoutResponse = await middleware(new NextRequest("http://localhost:3000/checkout"));
+    expect(checkoutResponse.status).toBe(307);
+    const redirectTarget = new URL(checkoutResponse.headers.get("location") ?? "");
+    expect(redirectTarget.pathname).toBe("/login");
+    expect(redirectTarget.searchParams.get("next")).toBe("/checkout");
+
+    const ordersApiResponse = await middleware(new NextRequest("http://localhost:3000/api/orders", { method: "POST" }));
+    expect(ordersApiResponse.headers.get("location")).toBeNull();
+
+    const webhookResponse = await middleware(
+      new NextRequest("http://localhost:3000/api/payments/payhere/notify", { method: "POST" }),
+    );
+    expect(webhookResponse.headers.get("location")).toBeNull();
   });
 });
 
@@ -389,6 +492,16 @@ describe("Module 4A admin order routes, RBAC, status transitions & atomic audit"
           action: "ORDER_STATUS_UPDATED",
           resourceType: "Order",
           resourceId: "ord_1",
+          before: {
+            orderNo: "LUM-20261229-ABCD1234",
+            status: "PENDING",
+            paymentStatus: "UNPAID",
+          },
+          after: {
+            orderNo: "LUM-20261229-ABCD1234",
+            status: "PROCESSING",
+            paymentStatus: "UNPAID",
+          },
         }),
       }),
     );

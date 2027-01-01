@@ -234,6 +234,8 @@ describe("CartProvider auth merge, clearCart errors, and cross-tab sync", () => 
 
     await waitFor(() => expect(screen.getByTestId("cart-mode")).toHaveTextContent("guest"));
     expect(screen.getByTestId("cart-count")).toHaveTextContent("0");
+    // Server-seeded guest mounts with empty carts skip redundant GET /api/cart probes completely.
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/cart", expect.anything());
 
     // Simulate another tab writing guest cart items to localStorage and dispatching a StorageEvent.
     const nextValue = JSON.stringify([{ variantId: "var_tab_2", quantity: 3 }]);

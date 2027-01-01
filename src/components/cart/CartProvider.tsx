@@ -242,15 +242,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
     if (lastSyncedAuthKeyRef.current === authSyncKey) return;
     if (activeSyncKeyRef.current === authSyncKey) return;
 
-    const previousKey = lastSyncedAuthKeyRef.current;
     activeSyncKeyRef.current = authSyncKey;
 
     const synchronizeCartForAuth = async () => {
       const guestItems = readStoredCart();
       if (mountedRef.current) setHydrated(true);
 
-      // This branch resets cleanly to guest mode when transitioning from an authenticated session to logged out.
-      if (previousKey !== null && previousKey.startsWith("user:") && authSyncKey === "guest") {
+      // This branch avoids redundant GET /api/cart probes whenever server-seeded auth confirms a guest session.
+      if (authSyncKey === "guest") {
         if (!mountedRef.current) return;
         setSyncMode("guest");
         itemsRef.current = guestItems;

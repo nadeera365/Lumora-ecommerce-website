@@ -134,8 +134,14 @@ export function generateOrderNo(): string {
 // This function creates an order, decrements variant stock atomically, and clears matching user cart rows.
 export async function createAtomicOrder(
   input: CreateOrderInput,
-  authenticatedUserId: string | null,
+  authenticatedUserId: string,
 ): Promise<SerializedOrder> {
+  // This guard enforces authenticated ownership at the service boundary for every new order.
+  const normalizedUserId = authenticatedUserId.trim();
+  if (!normalizedUserId) {
+    throw new OrderServiceError("UNAUTHORIZED", "Sign in required to place an order.", 401);
+  }
+
   const variantIds = input.items.map((item) => item.variantId);
 
   return prisma.$transaction(async (tx) => {
@@ -219,7 +225,7 @@ export async function createAtomicOrder(
     const created = await tx.order.create({
       data: {
         orderNo: generateOrderNo(),
-        userId: authenticatedUserId,
+        userId: normalizedUserId,
         customerName: input.customer.name,
         email: input.customer.email,
         phone: input.customer.phone,
@@ -236,15 +242,13 @@ export async function createAtomicOrder(
       select: ORDER_DETAIL_SELECT,
     });
 
-    // This cleanup removes purchased variants from an authenticated customer's persisted cart atomically.
-    if (authenticatedUserId) {
-      await tx.cartItem.deleteMany({
-        where: {
-          userId: authenticatedUserId,
-          variantId: { in: variantIds },
-        },
-      });
-    }
+    // This cleanup removes purchased variants from the authenticated customer's persisted cart atomically.
+    await tx.cartItem.deleteMany({
+      where: {
+        userId: normalizedUserId,
+        variantId: { in: variantIds },
+      },
+    });
 
     return serializeOrder(created);
   });
@@ -389,23 +393,22 @@ export async function updateAdminOrderStatus(
       select: ORDER_DETAIL_SELECT,
     });
 
-    // This audit record captures before/after status snapshots inside the same transaction without IP/UA data.
+    // This audit record writes sanitized before and after status snapshots into dedicated columns atomically.
     await writeAdminAuditLog(
       {
         adminId,
         action: "ORDER_STATUS_UPDATED",
         entityType: "Order",
         entityId: updated.id,
-        details: {
+        before: {
+          orderNo: existing.orderNo,
+          status: existing.status,
+          paymentStatus: existing.paymentStatus,
+        },
+        after: {
           orderNo: updated.orderNo,
-          before: {
-            status: existing.status,
-            paymentStatus: existing.paymentStatus,
-          },
-          after: {
-            status: updated.status,
-            paymentStatus: updated.paymentStatus,
-          },
+          status: updated.status,
+          paymentStatus: updated.paymentStatus,
         },
       },
       tx,

@@ -1,5 +1,6 @@
 // This file provides Node-only authentication and backend RBAC guards.
 import "server-only";
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 import { readAuthCookie, verifyPassword } from "@/lib/auth";
 import { verifyLumoraJwt } from "@/lib/jwt";
@@ -36,8 +37,8 @@ export class ForbiddenError extends Error {
   }
 }
 
-// This function reads the session cookie, verifies the JWT, and loads an active user.
-export async function getCurrentUser(): Promise<CurrentUser | null> {
+// This internal helper reads the session cookie, verifies the JWT, and queries PostgreSQL directly.
+async function loadCurrentUserUncached(): Promise<CurrentUser | null> {
   // This block never trusts cookie role or active flags without a database check.
   const token = await readAuthCookie();
   if (!token) return null;
@@ -69,6 +70,21 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     // This block converts invalid or expired sessions into an unauthenticated state.
     return null;
   }
+}
+
+// This per-request cache deduplicates repeated Server Component lookups across layout and page trees.
+const loadCachedCurrentUser = cache(loadCurrentUserUncached);
+
+// This function returns the active verified user, deduplicated within a single RSC render request.
+export async function getCurrentUser(): Promise<CurrentUser | null> {
+  // This call shares one database lookup across RootLayout and nested layouts or pages per request.
+  return loadCachedCurrentUser();
+}
+
+// This function bypasses React request caching when a mutation needs a fresh post-update user read.
+export async function getFreshCurrentUser(): Promise<CurrentUser | null> {
+  // This call executes an uncached database verification against PostgreSQL.
+  return loadCurrentUserUncached();
 }
 
 // This function requires a valid active authenticated user.

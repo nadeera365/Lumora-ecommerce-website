@@ -123,7 +123,7 @@
 ## 5. Order Endpoints
 
 ### `POST /api/orders`
-- **Access:** Public guest or active customer
+- **Access:** Active authenticated user (`HttpOnly` session cookie required; guest checkout is not permitted)
 - **Payload:**
   ```json
   {
@@ -140,11 +140,11 @@
     "paymentMethod": "COD"
   }
   ```
-- **Server behavior:** derive prices and `totalLkr` from variants; verify stock; create order and decrement stock transactionally
+- **Server behavior:** verify active session cookie before validating payloads or touching stock; derive `userId` strictly from the verified session; derive prices and `totalLkr` from variants; verify stock; create order and decrement stock transactionally
 - **Response:** `201` `{ "id", "orderNo", "totalLkr", "status", "paymentMethod", "paymentStatus" }`
-- **Errors:** `400`, `409` insufficient stock, `422`
+- **Errors:** `400`, `401` authentication required, `409` insufficient stock, `422`
 
-The client must not send `priceLkr`, `totalLkr`, stock, or shipping fee fields.
+The client must not send `priceLkr`, `totalLkr`, stock, `userId`, or shipping fee fields. The `/checkout` route also requires an active authenticated session (redirecting unauthenticated visits to `/login?next=/checkout`), while guests may still browse and manage local `/cart` before signing in.
 
 ### `GET /api/orders/my`
 - **Access:** Active customer
@@ -201,7 +201,7 @@ The client must not send `priceLkr`, `totalLkr`, stock, or shipping fee fields.
 ## 7. PayHere Payment Endpoint
 
 ### `POST /api/payments/payhere/notify`
-- **Access:** PayHere server callback
+- **Access:** PayHere server callback (webhook-signed via `md5sig`; never blocked by customer session auth middleware)
 - **Payload:** PayHere callback fields, including order reference and `md5sig`
 - **Behavior:** verify server-side `md5sig` using environment-provided merchant configuration
 - **Response:** HTTP success or rejection response accepted by PayHere

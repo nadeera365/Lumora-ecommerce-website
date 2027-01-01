@@ -2,8 +2,10 @@
 
 // This file renders the interactive storefront cart backed by server-validated prices and stock.
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, RefreshCw, ShoppingBag, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { useOptionalCustomerAuthModal } from "@/components/auth/CustomerAuthModalContext";
 import { useCart } from "@/components/cart/CartProvider";
 import { QuantityStepper } from "@/components/common";
 import { SafeImage } from "@/components/shop/SafeImage";
@@ -63,15 +65,16 @@ function CartItemIssueNotice({
 
 // This component displays server-resolved cart items, stock issue resolvers, and whole-LKR totals.
 export function CartClient() {
+  const router = useRouter();
+  const authModal = useOptionalCustomerAuthModal();
+  const isAuthenticated = Boolean(authModal?.isAuthenticated);
   const { cart, storedItems, loading, error, hydrated, updateQuantity, removeItem, clearCart, refresh } = useCart();
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
-  const [showCheckoutNotice, setShowCheckoutNotice] = useState(false);
   const [mutatingVariantId, setMutatingVariantId] = useState<string | null>(null);
   const [isClearing, setIsClearing] = useState(false);
 
   // This handler updates a single variant quantity and refreshes authoritative server totals.
   const handleQuantityChange = async (variantId: string, nextQuantity: number, maxStock?: number) => {
-    setShowCheckoutNotice(false);
     setMutatingVariantId(variantId);
     try {
       await updateQuantity(variantId, nextQuantity, maxStock);
@@ -82,7 +85,6 @@ export function CartClient() {
 
   // This handler removes a single variant from the cart and refreshes authoritative server totals.
   const handleRemove = async (variantId: string) => {
-    setShowCheckoutNotice(false);
     setMutatingVariantId(variantId);
     try {
       await removeItem(variantId);
@@ -96,7 +98,6 @@ export function CartClient() {
     setIsClearing(true);
     try {
       await clearCart();
-      setShowCheckoutNotice(false);
       setIsClearModalOpen(false);
     } finally {
       setIsClearing(false);
@@ -150,6 +151,20 @@ export function CartClient() {
   }
 
   const checkoutDisabled = cart.items.length === 0 || loading || cart.hasIssues || !cart.isValid;
+
+  // This handler opens customer sign-in over /cart for guests or navigates signed-in shoppers to /checkout.
+  const handleProceedToCheckout = () => {
+    if (checkoutDisabled) return;
+    if (!isAuthenticated) {
+      if (authModal) {
+        authModal.openAuthModal("login");
+      } else {
+        router.push("/login?next=/checkout");
+      }
+      return;
+    }
+    router.push("/checkout");
+  };
 
   return (
     <div className="grid gap-8 lg:grid-cols-[1.6fr_1fr] lg:items-start">
@@ -288,20 +303,20 @@ export function CartClient() {
               </p>
             ) : null}
 
+            {!isAuthenticated ? (
+              <p role="note" className="rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs leading-5 text-muted">
+                Sign in required to place an order — your cart items will be saved.
+              </p>
+            ) : null}
+
             <Button
               size="lg"
               fullWidth
               disabled={checkoutDisabled}
-              onClick={() => setShowCheckoutNotice(true)}
+              onClick={handleProceedToCheckout}
             >
               Proceed to Checkout
             </Button>
-
-            {showCheckoutNotice && !checkoutDisabled ? (
-              <p role="status" className="rounded-xl border border-border bg-background px-3.5 py-3 text-xs leading-5 text-muted">
-                Your cart is validated and ready. Cash on Delivery and PayHere checkout will be enabled in Module 4.
-              </p>
-            ) : null}
           </CardContent>
           <CardFooter className="flex-wrap">
             <Link href="/shop" className="text-sm font-medium text-muted underline hover:text-accent">

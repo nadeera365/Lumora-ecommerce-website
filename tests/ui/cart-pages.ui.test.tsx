@@ -9,9 +9,25 @@ import { ProductDetailClient, type ProductDetail } from "@/components/shop/Produ
 import { CART_STORAGE_KEY, type ResolvedCart, type ValidatedCartItem } from "@/lib/cart";
 import { formatLkr } from "@/lib/currency";
 
-// This mock provides deterministic Next.js navigation and Link behavior in jsdom.
+// This mock provides deterministic Next.js navigation, Link, and customer auth modal state in jsdom.
+const routerPush = vi.hoisted(() => vi.fn());
+const openAuthModalMock = vi.hoisted(() => vi.fn());
+const authModalState = vi.hoisted<{
+  current: {
+    isOpen: boolean;
+    mode: "login" | "register";
+    user: { id: string; name: string; email: string; role: "CUSTOMER" | "ADMIN" } | null;
+    isAuthenticated: boolean;
+    openAuthModal: ReturnType<typeof vi.fn>;
+    closeAuthModal: ReturnType<typeof vi.fn>;
+    setMode: ReturnType<typeof vi.fn>;
+    markAuthenticated: ReturnType<typeof vi.fn>;
+    refreshSession: ReturnType<typeof vi.fn>;
+  } | null;
+}>(() => ({ current: null }));
+
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ push: routerPush, replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/cart",
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -19,6 +35,9 @@ vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
     <a href={href} {...props}>{children}</a>
   ),
+}));
+vi.mock("@/components/auth/CustomerAuthModalContext", () => ({
+  useOptionalCustomerAuthModal: () => authModalState.current,
 }));
 
 // This fixture defines a clothing product with limited stock for Add-to-Cart testing.
@@ -93,6 +112,7 @@ function jsonResponse(body: unknown, status = 200) {
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
+  authModalState.current = null;
 });
 
 describe("ProductDetailClient + CartProvider + Header integration", () => {
@@ -220,6 +240,17 @@ describe("CartClient interactive flows", () => {
   // This case verifies OUT_OF_STOCK, INSUFFICIENT_STOCK (Adjust to X), and INACTIVE/MISSING warnings block checkout.
   it("surfaces server status warnings, disables checkout, and supports quick-fix actions", async () => {
     const user = userEvent.setup();
+    authModalState.current = {
+      isOpen: false,
+      mode: "login",
+      user: null,
+      isAuthenticated: false,
+      openAuthModal: openAuthModalMock,
+      closeAuthModal: vi.fn(),
+      setMode: vi.fn(),
+      markAuthenticated: vi.fn(),
+      refreshSession: vi.fn(),
+    };
     window.localStorage.setItem(
       CART_STORAGE_KEY,
       JSON.stringify([
@@ -321,11 +352,94 @@ describe("CartClient interactive flows", () => {
     const missingCard = screen.getByTestId("cart-item-var_missing");
     await user.click(within(missingCard).getByRole("button", { name: "Remove item" }));
 
-    // Once all issues are resolved, Proceed to Checkout becomes enabled and displays the Module 4 notice.
+    // Once all issues are resolved, Proceed to Checkout becomes enabled and prompts sign-in when logged out.
     const checkoutButton = screen.getByRole("button", { name: "Proceed to Checkout" });
     await waitFor(() => expect(checkoutButton).toBeEnabled());
     await user.click(checkoutButton);
-    expect(screen.getByText(/Cash on Delivery and PayHere checkout will be enabled in Module 4\./i)).toBeVisible();
+    expect(openAuthModalMock).toHaveBeenCalledWith("login");
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  // This case verifies logged-out checkout opens the login modal while logged-in valid carts navigate to /checkout.
+  it("opens login modal for logged-out checkout clicks and navigates to /checkout when logged in", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify([{ variantId: "var_tee_s", quantity: 1 }]));
+
+    // Logged-out shopper sees inline sign-in guidance and opens login modal instead of pushing /checkout.
+    authModalState.current = {
+      isOpen: false,
+      mode: "login",
+      user: null,
+      isAuthenticated: false,
+      openAuthModal: openAuthModalMock,
+      closeAuthModal: vi.fn(),
+      setMode: vi.fn(),
+      markAuthenticated: vi.fn(),
+      refreshSession: vi.fn(),
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/cart") return jsonResponse({ success: true, data: { ...makeResolvedCart([]), source: "guest" } });
+        if (url === "/api/cart/validate") return jsonResponse({ success: true, data: makeResolvedCart([makeValidatedItem()]) });
+        return jsonResponse({ success: false }, 404);
+      }),
+    );
+
+    const { unmount } = render(
+      <CartProvider>
+        <CartClient />
+      </CartProvider>,
+    );
+
+    expect(await screen.findByText("Sign in required to place an order — your cart items will be saved.")).toBeVisible();
+    const guestCheckoutButton = screen.getByRole("button", { name: "Proceed to Checkout" });
+    await waitFor(() => expect(guestCheckoutButton).toBeEnabled());
+    await user.click(guestCheckoutButton);
+    expect(openAuthModalMock).toHaveBeenCalledWith("login");
+    expect(routerPush).not.toHaveBeenCalled();
+    unmount();
+
+    // Logged-in shopper with a valid cart proceeds directly to /checkout without opening the auth modal.
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    authModalState.current = {
+      isOpen: false,
+      mode: "login",
+      user: { id: "cust_1", name: "Nadia Perera", email: "nadia@example.com", role: "CUSTOMER" },
+      isAuthenticated: true,
+      openAuthModal: openAuthModalMock,
+      closeAuthModal: vi.fn(),
+      setMode: vi.fn(),
+      markAuthenticated: vi.fn(),
+      refreshSession: vi.fn(),
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/cart") {
+          return jsonResponse({ success: true, data: { ...makeResolvedCart([makeValidatedItem()]), source: "database" } });
+        }
+        return jsonResponse({ success: false }, 404);
+      }),
+    );
+
+    render(
+      <CartProvider>
+        <CartClient />
+      </CartProvider>,
+    );
+
+    const authCheckoutButton = await screen.findByRole("button", { name: "Proceed to Checkout" });
+    await waitFor(() => expect(authCheckoutButton).toBeEnabled());
+    expect(screen.queryByText("Sign in required to place an order — your cart items will be saved.")).not.toBeInTheDocument();
+    await user.click(authCheckoutButton);
+    expect(routerPush).toHaveBeenCalledWith("/checkout");
+    expect(openAuthModalMock).not.toHaveBeenCalled();
   });
 
   // This case verifies EmptyState renders with a /shop link when the cart has no items.

@@ -42,6 +42,12 @@ const categoryIconMap: Record<CategoryIconKey, typeof Sparkles> = {
 // This constant sets the slide auto-rotation interval in milliseconds.
 const HERO_AUTO_ROTATE_MS = 6500;
 
+// These module-level slices avoid re-filtering static editorial tiles on every hero slide tick.
+const TOP_BENTO_TILES = BENTO_TILES.filter((tile) => tile.row === "top");
+const BOTTOM_BENTO_TILES = BENTO_TILES.filter((tile) => tile.row === "bottom");
+const TOP_STYLE_LINES = STYLE_LINE_CARDS.filter((card) => card.row === "top");
+const BOTTOM_STYLE_LINES = STYLE_LINE_CARDS.filter((card) => card.row === "bottom");
+
 // This interface defines optional slide overrides and server-fetched featured clothing.
 export interface HomeEditorialClientProps {
   slides?: HeroSlide[];
@@ -74,10 +80,6 @@ export function HomeEditorialClient({ slides = HERO_SLIDES, featuredProducts }: 
 
   const activeSlide = slides[activeIndex] ?? slides[0];
   const hasCutout = Boolean(activeSlide?.cutoutImage);
-  const topBentoTiles = BENTO_TILES.filter((tile) => tile.row === "top");
-  const bottomBentoTiles = BENTO_TILES.filter((tile) => tile.row === "bottom");
-  const topStyleLines = STYLE_LINE_CARDS.filter((card) => card.row === "top");
-  const bottomStyleLines = STYLE_LINE_CARDS.filter((card) => card.row === "bottom");
 
   return (
     <EditorialMotionConfig>
@@ -277,7 +279,7 @@ export function HomeEditorialClient({ slides = HERO_SLIDES, featuredProducts }: 
       <section aria-label="Editorial collections bento" className="border-b border-border bg-background py-6 md:py-8">
         <div className="mx-auto grid max-w-7xl gap-3 px-4 sm:gap-4 sm:px-6 lg:px-8">
           <StaggerGroup className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2">
-            {topBentoTiles.map((tile) => (
+            {TOP_BENTO_TILES.map((tile) => (
               <StaggerItem key={tile.id}>
                 <EditorialPromoTile
                   href={tile.href}
@@ -292,7 +294,7 @@ export function HomeEditorialClient({ slides = HERO_SLIDES, featuredProducts }: 
           </StaggerGroup>
 
           <StaggerGroup className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
-            {bottomBentoTiles.map((tile) => (
+            {BOTTOM_BENTO_TILES.map((tile) => (
               <StaggerItem key={tile.id}>
                 <EditorialPromoTile
                   href={tile.href}
@@ -322,7 +324,7 @@ export function HomeEditorialClient({ slides = HERO_SLIDES, featuredProducts }: 
 
           <div className="grid gap-3">
             <StaggerGroup className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {topStyleLines.map((line, index) => {
+              {TOP_STYLE_LINES.map((line, index) => {
                 const isLeadInverse = index === 0;
                 return (
                   <StaggerItem key={line.id}>
@@ -359,7 +361,7 @@ export function HomeEditorialClient({ slides = HERO_SLIDES, featuredProducts }: 
             </StaggerGroup>
 
             <StaggerGroup className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {bottomStyleLines.map((line) => (
+              {BOTTOM_STYLE_LINES.map((line) => (
                 <StaggerItem key={line.id}>
                   <Link
                     href={line.href}
