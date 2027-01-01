@@ -5,11 +5,37 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { useOptionalCustomerAuthModal, type CustomerSessionUser } from "@/components/auth/CustomerAuthModalContext";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input } from "@/components/ui";
+
+// This helper validates optional ?next= redirects to safe relative paths and blocks open redirects.
+function resolveSafeNextPath(rawNext: string | null): string {
+  if (!rawNext) return "/account";
+  const trimmed = rawNext.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/account";
+  if (trimmed.includes("\\") || /[\u0000-\u001f\u007f]/.test(trimmed)) return "/account";
+  const pathSegment = trimmed.split(/[?#]/, 1)[0];
+  if (pathSegment.includes(":")) return "/account";
+  return trimmed;
+}
+
+// This helper extracts only safe public user fields from an authentication response payload.
+function extractSafeSessionUser(payload: unknown): CustomerSessionUser | null {
+  if (!payload || typeof payload !== "object") return null;
+  const candidate = payload as Record<string, unknown>;
+  if (typeof candidate.id !== "string" || !candidate.id) return null;
+  return {
+    id: candidate.id,
+    name: typeof candidate.name === "string" ? candidate.name : "",
+    email: typeof candidate.email === "string" ? candidate.email : "",
+    role: candidate.role === "ADMIN" ? "ADMIN" : "CUSTOMER",
+  };
+}
 
 // This component validates credentials and displays safe API errors without browser token storage.
 export default function LoginPage() {
   const router = useRouter();
+  const authModal = useOptionalCustomerAuthModal();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -19,15 +45,31 @@ export default function LoginPage() {
     setError("");
     setBusy(true);
     const form = new FormData(event.currentTarget);
-    const response = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
-    });
-    const result = await response.json().catch(() => null);
-    if (response.ok) router.push("/account");
-    else setError(result?.error?.message ?? "Unable to sign in. Please try again.");
-    setBusy(false);
+
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+      });
+      const result = await response.json().catch(() => null);
+      if (response.ok) {
+        // This block syncs client auth/cart providers and navigates only to a validated relative destination.
+        const safeUser = extractSafeSessionUser(result?.data);
+        if (safeUser) authModal?.markAuthenticated(safeUser);
+        const rawNext = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("next") : null;
+        const nextPath = resolveSafeNextPath(rawNext);
+        router.refresh?.();
+        router.push(nextPath);
+        return;
+      }
+      setError(result?.error?.message ?? "Unable to sign in. Please try again.");
+    } catch {
+      // This branch recovers cleanly from network failures without stranding the submit button.
+      setError("Network error. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

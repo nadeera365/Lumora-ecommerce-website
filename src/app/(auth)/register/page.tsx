@@ -5,11 +5,26 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { useOptionalCustomerAuthModal, type CustomerSessionUser } from "@/components/auth/CustomerAuthModalContext";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input } from "@/components/ui";
+
+// This helper extracts only safe public user fields from a registration response payload.
+function extractSafeSessionUser(payload: unknown): CustomerSessionUser | null {
+  if (!payload || typeof payload !== "object") return null;
+  const candidate = payload as Record<string, unknown>;
+  if (typeof candidate.id !== "string" || !candidate.id) return null;
+  return {
+    id: candidate.id,
+    name: typeof candidate.name === "string" ? candidate.name : "",
+    email: typeof candidate.email === "string" ? candidate.email : "",
+    role: candidate.role === "ADMIN" ? "ADMIN" : "CUSTOMER",
+  };
+}
 
 // This component submits customer details and reports validation or conflict errors without browser token storage.
 export default function RegisterPage() {
   const router = useRouter();
+  const authModal = useOptionalCustomerAuthModal();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -19,20 +34,34 @@ export default function RegisterPage() {
     setError("");
     setBusy(true);
     const form = new FormData(event.currentTarget);
-    const response = await fetch("/api/auth/register", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name: form.get("name"),
-        email: form.get("email"),
-        password: form.get("password"),
-        confirmPassword: form.get("confirmPassword"),
-      }),
-    });
-    const result = await response.json().catch(() => null);
-    if (response.ok) router.push("/account");
-    else setError(result?.error?.message ?? "Unable to create your account.");
-    setBusy(false);
+
+    try {
+      const response = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: form.get("name"),
+          email: form.get("email"),
+          password: form.get("password"),
+          confirmPassword: form.get("confirmPassword"),
+        }),
+      });
+      const result = await response.json().catch(() => null);
+      if (response.ok) {
+        // This block syncs client auth/cart providers before redirecting to the protected customer account.
+        const safeUser = extractSafeSessionUser(result?.data);
+        if (safeUser) authModal?.markAuthenticated(safeUser);
+        router.refresh?.();
+        router.push("/account");
+        return;
+      }
+      setError(result?.error?.message ?? "Unable to create your account.");
+    } catch {
+      // This branch recovers cleanly from network failures without stranding the submit button.
+      setError("Network error. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

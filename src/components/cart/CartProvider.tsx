@@ -2,8 +2,10 @@
 
 // This file provides hydration-safe cart state synchronized with authenticated DB routes or guest validation.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useOptionalCustomerAuthModal } from "@/components/auth/CustomerAuthModalContext";
 import {
   addCartItem,
+  CART_STORAGE_KEY,
   clearStoredCart,
   createEmptyCart,
   MAX_CART_QUANTITY,
@@ -55,6 +57,7 @@ function toSafeErrorMessage(error: unknown, fallback: string): string {
 
 // This provider manages hybrid authenticated/guest cart state while keeping prices server-authoritative.
 export function CartProvider({ children }: { children: ReactNode }) {
+  const authContext = useOptionalCustomerAuthModal();
   const [storedItems, setStoredItems] = useState<StoredCartItem[]>([]);
   const [cart, setCart] = useState<ResolvedCart>(() => createEmptyCart());
   const [loading, setLoading] = useState(false);
@@ -63,6 +66,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<CartSyncMode>("guest");
   const itemsRef = useRef<StoredCartItem[]>([]);
   const modeRef = useRef<CartSyncMode>("guest");
+  const mountedRef = useRef(true);
+  const lastSyncedAuthKeyRef = useRef<string | null>(null);
+  const activeSyncKeyRef = useRef<string | null>(null);
+
+  // This key tracks guest vs. authenticated user transitions cleanly across login and logout.
+  const authSyncKey = authContext === null
+    ? "standalone"
+    : authContext.isAuthenticated
+      ? (authContext.user?.id ? `user:${authContext.user.id}` : "user:authenticated")
+      : "guest";
+
+  // This effect tracks live mount state across React StrictMode mount/unmount cycles.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // This helper updates both ref and state for the active cart synchronization mode.
   const setSyncMode = useCallback((nextMode: CartSyncMode) => {
@@ -122,6 +143,57 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // This helper merges sanitized guest localStorage items into the authenticated database cart safely.
+  const mergeGuestItemsIntoDatabase = useCallback(async (guestItems: StoredCartItem[]): Promise<boolean> => {
+    const cleanGuestItems = sanitizeStoredCart(guestItems);
+    if (cleanGuestItems.length === 0) return true;
+
+    const remainingItems: StoredCartItem[] = [];
+    let hadTransientFailure = false;
+
+    for (let index = 0; index < cleanGuestItems.length; index += 1) {
+      const item = cleanGuestItems[index];
+      try {
+        const response = await fetch("/api/cart/items", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ variantId: item.variantId, quantity: item.quantity }),
+        });
+
+        if (response.status === 401 || response.status === 403) {
+          // This branch aborts merging without discarding guest items when no active session exists.
+          return false;
+        }
+
+        const body = await response.json().catch(() => null);
+        if (response.ok && body?.data?.source === "guest") {
+          return false;
+        }
+
+        if (!response.ok) {
+          // This branch handles domain rejections (OOS/inactive) gracefully while keeping unmerged items tracked.
+          if (response.status >= 500) {
+            hadTransientFailure = true;
+          }
+          remainingItems.push(item);
+        }
+      } catch {
+        // This branch retains the current and any unattempted items when a transient network error occurs.
+        hadTransientFailure = true;
+        remainingItems.push(...cleanGuestItems.slice(index));
+        break;
+      }
+    }
+
+    // This block clears storage only when all guest items merged without transient failure.
+    if (remainingItems.length === 0 && !hadTransientFailure) {
+      clearStoredCart();
+    } else {
+      writeStoredCart(remainingItems);
+    }
+    return true;
+  }, []);
+
   // This callback reloads the cart from PostgreSQL for signed-in users or re-validates guest items.
   const refresh = useCallback(async (): Promise<ResolvedCart | null> => {
     if (modeRef.current !== "database") {
@@ -165,17 +237,53 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [applyDatabaseCart, setSyncMode, validateCart]);
 
-  // This effect hydrates cart state after mount so SSR and initial client markup always match.
+  // This effect hydrates and re-syncs cart state across initial mount, guest-to-auth merges, and logout resets.
   useEffect(() => {
-    let cancelled = false;
+    if (lastSyncedAuthKeyRef.current === authSyncKey) return;
+    if (activeSyncKeyRef.current === authSyncKey) return;
 
-    const initializeCart = async () => {
+    const previousKey = lastSyncedAuthKeyRef.current;
+    activeSyncKeyRef.current = authSyncKey;
+
+    const synchronizeCartForAuth = async () => {
       const guestItems = readStoredCart();
-      setHydrated(true);
+      if (mountedRef.current) setHydrated(true);
+
+      // This branch resets cleanly to guest mode when transitioning from an authenticated session to logged out.
+      if (previousKey !== null && previousKey.startsWith("user:") && authSyncKey === "guest") {
+        if (!mountedRef.current) return;
+        setSyncMode("guest");
+        itemsRef.current = guestItems;
+        setStoredItems(guestItems);
+        setError(null);
+        if (guestItems.length > 0) {
+          await validateCart(guestItems);
+        } else {
+          setCart(createEmptyCart());
+        }
+        lastSyncedAuthKeyRef.current = authSyncKey;
+        activeSyncKeyRef.current = null;
+        return;
+      }
 
       try {
+        // This branch merges guest localStorage identifiers into PostgreSQL upon authenticated login or mount.
+        if (authSyncKey.startsWith("user:") && guestItems.length > 0) {
+          const canContinue = await mergeGuestItemsIntoDatabase(guestItems);
+          if (!mountedRef.current) return;
+          if (!canContinue) {
+            setSyncMode("guest");
+            itemsRef.current = guestItems;
+            setStoredItems(guestItems);
+            await validateCart(guestItems);
+            lastSyncedAuthKeyRef.current = authSyncKey;
+            activeSyncKeyRef.current = null;
+            return;
+          }
+        }
+
         const response = await fetch("/api/cart", { method: "GET" });
-        if (cancelled) return;
+        if (!mountedRef.current) return;
 
         if (response.status === 401 || response.status === 403) {
           // This branch stays quietly in guest mode for unauthenticated shoppers.
@@ -184,36 +292,62 @@ export function CartProvider({ children }: { children: ReactNode }) {
           setStoredItems(guestItems);
           if (guestItems.length > 0) {
             await validateCart(guestItems);
+          } else {
+            setCart(createEmptyCart());
           }
+          lastSyncedAuthKeyRef.current = authSyncKey;
+          activeSyncKeyRef.current = null;
           return;
         }
 
         const body = await response.json().catch(() => null);
-        if (cancelled) return;
+        if (!mountedRef.current) return;
 
         if (response.ok && body?.success && body?.data && body.data.source !== "guest") {
           setSyncMode("database");
           applyDatabaseCart(body.data as ResolvedCart);
+          lastSyncedAuthKeyRef.current = authSyncKey;
+          activeSyncKeyRef.current = null;
           return;
         }
       } catch {
-        // This branch falls back quietly to guest mode if the initial session check fails.
+        // This branch falls back quietly to guest mode if the session check fails.
       }
 
-      if (cancelled) return;
+      if (!mountedRef.current) return;
       setSyncMode("guest");
       itemsRef.current = guestItems;
       setStoredItems(guestItems);
       if (guestItems.length > 0) {
         await validateCart(guestItems);
+      } else {
+        setCart(createEmptyCart());
       }
+      lastSyncedAuthKeyRef.current = authSyncKey;
+      activeSyncKeyRef.current = null;
     };
 
-    void initializeCart();
-    return () => {
-      cancelled = true;
+    void synchronizeCartForAuth();
+  }, [applyDatabaseCart, authSyncKey, mergeGuestItemsIntoDatabase, setSyncMode, validateCart]);
+
+  // This effect keeps guest cart state synchronized when another browser tab updates localStorage.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleStorage = (event: StorageEvent) => {
+      if (modeRef.current !== "guest") return;
+      if (event.key !== null && event.key !== CART_STORAGE_KEY) return;
+      const nextItems = readStoredCart();
+      itemsRef.current = nextItems;
+      setStoredItems(nextItems);
+      void validateCart(nextItems);
     };
-  }, [applyDatabaseCart, setSyncMode, validateCart]);
+
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [validateCart]);
 
   // This callback adds a size variant with stock clamping and syncs to DB or guest validation.
   const addItem = useCallback(async (variantId: string, quantity = 1, maxStock?: number): Promise<ResolvedCart | null> => {
@@ -375,21 +509,45 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return validateCart(next);
   }, [applyDatabaseCart, cart.items, commitGuestItems, removeItem, setSyncMode, validateCart]);
 
-  // This callback empties all cart items across DB or guest storage and resets validated totals.
+  // This callback empties all cart items across DB or guest storage and verifies every DB delete succeeded.
   const clearCart = useCallback(async () => {
     if (modeRef.current === "database") {
       const currentItems = [...itemsRef.current];
       setLoading(true);
       setError(null);
       try {
-        await Promise.all(
-          currentItems.map((item) =>
-            fetch(`/api/cart/items/${encodeURIComponent(item.variantId)}`, { method: "DELETE" }),
-          ),
+        const results = await Promise.all(
+          currentItems.map(async (item) => {
+            const response = await fetch(`/api/cart/items/${encodeURIComponent(item.variantId)}`, { method: "DELETE" });
+            return { variantId: item.variantId, ok: response.ok || response.status === 404 };
+          }),
         );
+        const failedIds = new Set(results.filter((entry) => !entry.ok).map((entry) => entry.variantId));
+        if (failedIds.size > 0) {
+          // This branch preserves items whose server deletes failed and surfaces a clear recovery error.
+          const remainingIdentifiers = currentItems.filter((item) => failedIds.has(item.variantId));
+          itemsRef.current = remainingIdentifiers;
+          setStoredItems(remainingIdentifiers);
+          setCart((previous) => {
+            const keptItems = previous.items.filter((item) => failedIds.has(item.variantId));
+            const nextItemCount = keptItems.reduce((sum, entry) => sum + entry.quantity, 0);
+            const nextSubtotalLkr = keptItems.reduce((sum, entry) => sum + entry.lineTotalLkr, 0);
+            const nextValid = keptItems.every((entry) => entry.isValid);
+            return {
+              items: keptItems,
+              itemCount: nextItemCount,
+              subtotalLkr: nextSubtotalLkr,
+              shippingLkr: 0,
+              totalLkr: nextSubtotalLkr,
+              isValid: nextValid,
+              hasIssues: !nextValid,
+            };
+          });
+          setError("Unable to clear all items from your cart. Please try again.");
+          return;
+        }
       } catch {
         setError("Unable to clear cart. Please try again.");
-        setLoading(false);
         return;
       } finally {
         setLoading(false);
