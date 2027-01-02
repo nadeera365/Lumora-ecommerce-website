@@ -34,9 +34,9 @@ export function AdminShell({ adminName, adminEmail, children }: AdminShellProps)
           <span className="hidden md:inline">Lumora Admin</span>
         </Link>
         <nav className="mt-10 grid gap-1" aria-label="Admin navigation">
-          {/* This block renders responsive admin destinations. */}
+          {/* This block renders responsive admin destinations with screen-reader labels. */}
           {adminLinks.map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} title={label} className="flex items-center justify-center gap-3 rounded-xl px-3 py-3 text-sm text-primary-foreground/75 transition hover:bg-surface/10 hover:text-primary-foreground md:justify-start">
+            <Link key={href} href={href} title={label} aria-label={label} className="flex items-center justify-center gap-3 rounded-xl px-3 py-3 text-sm text-primary-foreground/75 transition hover:bg-surface/10 hover:text-primary-foreground md:justify-start">
               <Icon size={18} aria-hidden="true" />
               <span className="hidden md:inline">{label}</span>
             </Link>

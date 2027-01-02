@@ -61,6 +61,36 @@ export const ORDER_TIMELINE_STEPS: ReadonlyArray<{ status: OrderStatusValue; lab
   { status: "DELIVERED", label: "Delivered", description: "Your order has arrived." },
 ];
 
+// This constant lists all supported fulfillment statuses for admin filters and transition controls.
+export const ORDER_STATUS_LIST: readonly OrderStatusValue[] = [
+  "PENDING",
+  "PROCESSING",
+  "SHIPPED",
+  "DELIVERED",
+  "CANCELLED",
+];
+
+// This constant lists all supported payment statuses for admin filters and controls.
+export const PAYMENT_STATUS_LIST: readonly PaymentStatusValue[] = [
+  "UNPAID",
+  "PAID",
+  "FAILED",
+];
+
+// This map mirrors ALLOWED_ORDER_STATUS_TRANSITIONS in src/server/orders.ts for client-side status controls.
+export const ALLOWED_NEXT_ORDER_STATUSES: Record<OrderStatusValue, readonly OrderStatusValue[]> = {
+  PENDING: ["PROCESSING", "CANCELLED"],
+  PROCESSING: ["SHIPPED", "CANCELLED"],
+  SHIPPED: ["DELIVERED"],
+  DELIVERED: [],
+  CANCELLED: [],
+};
+
+// This helper sums immutable line item quantities to compute total garment units in an order.
+export function getOrderItemCount(items: ReadonlyArray<Pick<ClientOrderItem, "quantity">>): number {
+  return items.reduce((sum, item) => sum + item.quantity, 0);
+}
+
 // This helper maps an order fulfillment status to a semantic Theme 1 Badge variant.
 export function getOrderStatusBadgeVariant(status: OrderStatusValue): BadgeVariant {
   switch (status) {
