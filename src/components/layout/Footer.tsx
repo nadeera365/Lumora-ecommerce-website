@@ -1,6 +1,6 @@
 // This file renders the Lumora clothing storefront footer.
 import Link from "next/link";
-import { Button, Input } from "@/components/ui";
+import { FooterNewsletterForm } from "./FooterNewsletterForm";
 
 // This component provides brand, shop, customer care, and newsletter sections.
 export function Footer() {
@@ -36,10 +36,7 @@ export function Footer() {
         <div>
           <h2 className="text-xs font-bold uppercase tracking-[0.16em]">Stay in the loop</h2>
           <p className="mt-4 text-sm leading-6 text-primary-foreground/75">New drops and Lumora journal updates.</p>
-          <form className="mt-4 flex gap-2">
-            <Input type="email" required aria-label="Email address" placeholder="Your email" className="min-w-0 flex-1" />
-            <Button type="submit" size="md" variant="secondary">Join</Button>
-          </form>
+          <FooterNewsletterForm />
         </div>
       </div>
       <div className="mx-auto max-w-[1240px] px-6 pb-6">

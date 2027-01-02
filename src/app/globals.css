@@ -1,9 +1,10 @@
-/* This file defines Tailwind CSS v4 semantic Theme 1 design tokens. */
+/* This file defines Tailwind CSS v4 semantic Theme 1 design tokens and motion utilities. */
 @import "tailwindcss";
 
 @theme {
   --font-sans: var(--lumora-font-sans);
   --font-serif: var(--lumora-font-serif);
+  --font-display: var(--lumora-font-display);
   --color-primary: #111111;
   --color-primary-foreground: #FFFFFF;
   --color-background: #FAF9F6;
@@ -17,4 +18,70 @@
   --color-warning-bg: #FEF3C7;
   --color-danger: #BE123C;
   --color-danger-bg: #FFE4E6;
+}
+
+/* This keyframe powers smooth GPU-composited skeleton loading shimmer. */
+@keyframes lumora-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* This keyframe powers smooth continuous horizontal marquee scrolling. */
+@keyframes lumora-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+/* This utility renders a Theme 1 shimmering placeholder surface for loading skeletons. */
+.lumora-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--color-border);
+}
+
+.lumora-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-surface) 70%, transparent) 50%,
+    transparent 100%
+  );
+  animation: lumora-shimmer 1.6s ease-in-out infinite;
+}
+
+/* This utility animates the editorial marquee track and pauses smoothly on hover. */
+.lumora-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: lumora-marquee 26s linear infinite;
+}
+
+.lumora-marquee-container:hover .lumora-marquee-track,
+.lumora-marquee-container:focus-within .lumora-marquee-track {
+  animation-play-state: paused;
+}
+
+/* This safeguard disables decorative keyframe motion for users preferring reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .lumora-shimmer::after,
+  .lumora-marquee-track {
+    animation: none !important;
+  }
+
+  .lumora-shimmer::after {
+    display: none;
+  }
 }

@@ -43,7 +43,8 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   const isProtectedAdminPage = pathname === "/admin" || pathname.startsWith("/admin/");
   const isProtectedAdminApi = pathname.startsWith("/api/admin/");
   const isProtectedAccount = pathname === "/account" || pathname.startsWith("/account/");
-  if (!isProtectedAdminPage && !isProtectedAdminApi && !isProtectedAccount) {
+  const isProtectedCheckout = pathname === "/checkout" || pathname.startsWith("/checkout/");
+  if (!isProtectedAdminPage && !isProtectedAdminApi && !isProtectedAccount && !isProtectedCheckout) {
     return NextResponse.next();
   }
 
@@ -72,7 +73,7 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   }
 }
 
-// This matcher limits Edge middleware work to the protected route families.
+// This matcher limits Edge middleware work to protected admin, account, and checkout routes only.
 export const config = {
-  matcher: ["/admin/:path*", "/api/admin/:path*", "/account/:path*"],
+  matcher: ["/admin/:path*", "/api/admin/:path*", "/account/:path*", "/checkout", "/checkout/:path*"],
 };

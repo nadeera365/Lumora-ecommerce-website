@@ -32,7 +32,10 @@ describe("module 1A security", () => {
     const { signLumoraJwt, verifyLumoraJwt } = await import("@/lib/jwt");
     const token = await signLumoraJwt({ userId: "user-1", role: "CUSTOMER", tokenType: "session" });
     await expect(verifyLumoraJwt(token)).resolves.toMatchObject({ userId: "user-1" });
-    await expect(verifyLumoraJwt(`${token.slice(0, -1)}x`)).rejects.toThrow();
+    // This block flips the first non-padding character of the HS256 signature segment deterministically.
+    const [header, payload, signature] = token.split(".");
+    const tamperedSignature = `${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
+    await expect(verifyLumoraJwt(`${header}.${payload}.${tamperedSignature}`)).rejects.toThrow();
   });
 
   it("encrypts TOTP secrets with authenticated AES-GCM and verifies codes", async () => {

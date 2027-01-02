@@ -22,8 +22,9 @@ beforeEach(() => {
 // This group checks that requireAuth accepts only active verified accounts.
 describe("Module 1C RBAC and UI", () => {
   it("allows an active account and rejects missing or inactive sessions", async () => {
-    const { requireAuth, UnauthorizedError } = await import("@/server/guards");
+    const { getFreshCurrentUser, requireAuth, UnauthorizedError } = await import("@/server/guards");
     await expect(requireAuth()).resolves.toMatchObject({ id: "user-1" });
+    await expect(getFreshCurrentUser()).resolves.toMatchObject({ id: "user-1" });
     mocks.readCookie.mockResolvedValueOnce(null);
     await expect(requireAuth()).rejects.toBeInstanceOf(UnauthorizedError);
     mocks.findUnique.mockResolvedValueOnce({ id: "user-1", isActive: false, role: "CUSTOMER" });

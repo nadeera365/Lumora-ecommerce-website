@@ -13,14 +13,10 @@ const seedSchema = z.object({
 // This function creates the Prisma seed client.
 const prisma = new PrismaClient();
 
-// This catalog provides one idempotent sample product for every clothing category.
+// This catalog provides two idempotent sample clothing products (one men's and one women's) with multi-size stock.
 const sampleProducts = [
-  { name: "Everyday Cotton Tee", slug: "everyday-cotton-tee", description: "A soft cotton staple made for repeat wear.", category: Category.TSHIRTS, gender: Gender.UNISEX, priceLkr: 3500, image: "/images/products/adults-plain-cotton-tshirt-2-pack-teal.jpg", isFeatured: true },
   { name: "Classic Polo Shirt", slug: "classic-polo-shirt", description: "A considered polo shirt with an easy everyday fit.", category: Category.SHIRTS, gender: Gender.MEN, priceLkr: 5200, image: "/images/products/men-golf-polo-t-shirt-gray.jpg", isFeatured: true },
   { name: "Striped Day Dress", slug: "striped-day-dress", description: "A light striped dress for warm days and relaxed evenings.", category: Category.DRESSES, gender: Gender.WOMEN, priceLkr: 8900, image: "/images/products/women-striped-beach-dress.jpg", isFeatured: true },
-  { name: "Relaxed Chino Pants", slug: "relaxed-chino-pants", description: "Versatile chino pants with a relaxed straight leg.", category: Category.PANTS, gender: Gender.UNISEX, priceLkr: 6900, image: "/images/products/men-chino-pants-beige.jpg", isFeatured: false },
-  { name: "Soft Fleece Hoodie", slug: "soft-fleece-hoodie", description: "A warm fleece layer for cooler days.", category: Category.HOODIES, gender: Gender.MEN, priceLkr: 7500, image: "/images/products/men-cozy-fleece-hoodie-light-teal.jpg", isFeatured: true },
-  { name: "Wool Blend Sweater", slug: "wool-blend-sweater", description: "A refined outer layer with a comfortable wool blend.", category: Category.OUTERWEAR, gender: Gender.WOMEN, priceLkr: 12500, image: "/images/products/men-stretch-wool-sweater-black.jpg", isFeatured: false },
 ] as const;
 
 // This function hashes and upserts the initial administrator.

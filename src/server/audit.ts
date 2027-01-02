@@ -9,6 +9,8 @@ export interface AdminAuditInput {
   action: string;
   entityType: string;
   entityId?: string;
+  before?: Record<string, unknown> | null;
+  after?: Record<string, unknown> | null;
   details?: Record<string, unknown>;
 }
 
@@ -50,8 +52,16 @@ function sanitizeAuditDetails(details: Record<string, unknown>): Prisma.JsonObje
 
 // This function inserts one privacy-safe AdminAuditLog record.
 export async function writeAdminAuditLog(input: AdminAuditInput, client: Pick<Prisma.TransactionClient, "adminAuditLog"> = prisma): Promise<void> {
-  // This block guarantees actor and resource fields are server-owned audit values.
-  const sanitizedDetails = sanitizeAuditDetails(input.details ?? {});
+  // This block sanitizes optional before/after snapshots while staying backward-compatible with details.
+  const sanitizedBefore = input.before ? sanitizeAuditDetails(input.before) : undefined;
+  const sanitizedAfter =
+    input.after !== undefined
+      ? input.after
+        ? sanitizeAuditDetails(input.after)
+        : undefined
+      : sanitizeAuditDetails(input.details ?? {});
+
+  // This insert guarantees actor and resource fields are server-owned audit values.
   await client.adminAuditLog.create({
     data: {
       adminId: input.adminId ?? null,
@@ -59,7 +69,8 @@ export async function writeAdminAuditLog(input: AdminAuditInput, client: Pick<Pr
       action: input.action,
       resourceType: input.entityType,
       resourceId: input.entityId,
-      after: sanitizedDetails,
+      ...(sanitizedBefore !== undefined ? { before: sanitizedBefore } : {}),
+      ...(sanitizedAfter !== undefined ? { after: sanitizedAfter } : {}),
     },
   });
 }
