@@ -1,5 +1,6 @@
 // This route creates transactional orders and lists the authenticated customer's orders.
 import { fail, ok } from "@/lib/api-response";
+import { buildPayHereCheckoutPayload, isPayHereConfigured } from "@/lib/payhere";
 import { getCurrentUser } from "@/server/guards";
 import { createAtomicOrder, listCustomerOrders, OrderServiceError } from "@/server/orders";
 import { rejectCrossOrigin } from "@/server/origin";
@@ -45,8 +46,20 @@ export async function POST(request: Request) {
       return fail("VALIDATION_ERROR", describeOrderZodError("Order payload is invalid", parsed.error), 400);
     }
 
+    // This check fails closed before creating any dangling order or decrementing stock when PayHere is not configured.
+    if (parsed.data.paymentMethod === "PAYHERE" && !isPayHereConfigured()) {
+      return fail("SERVICE_UNAVAILABLE", "Online payment service is currently unavailable.", 503);
+    }
+
     // This call derives userId strictly from the verified HttpOnly session cookie.
     const order = await createAtomicOrder(parsed.data, user.id);
+
+    // This branch attaches the server-signed PayHere Hosted Checkout form payload without exposing merchant secrets.
+    if (parsed.data.paymentMethod === "PAYHERE") {
+      const payhere = buildPayHereCheckoutPayload(order);
+      return ok({ ...order, payhere }, 201);
+    }
+
     return ok(order, 201);
   } catch (error) {
     if (error instanceof OrderServiceError) {

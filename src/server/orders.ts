@@ -1,9 +1,11 @@
 // This file implements atomic transactional order creation, stock decrement, and status transitions.
 import { randomBytes } from "node:crypto";
 import type { OrderStatus, PaymentMethod, PaymentStatus, Prisma, Size } from "@prisma/client";
+import { formatPayHereAmount } from "@/lib/payhere";
 import { prisma } from "@/lib/prisma";
 import { writeAdminAuditLog } from "@/server/audit";
 import type { AdminUpdateOrderStatusInput, CreateOrderInput } from "@/server/validations/order";
+import type { PayHereNotifyInput } from "@/server/validations/payhere";
 
 // This error class maps domain order failures cleanly to HTTP status codes and safe messages.
 export class OrderServiceError extends Error {
@@ -415,5 +417,123 @@ export async function updateAdminOrderStatus(
     );
 
     return serializeOrder(updated);
+  });
+}
+
+// This interface summarizes the idempotent outcome of processing one verified PayHere webhook event.
+export interface PayHereNotificationResult {
+  orderNo: string;
+  outcome: "PAID" | "CANCELLED_AND_RESTOCKED" | "CHARGEDBACK" | "PENDING" | "ALREADY_PROCESSED";
+}
+
+// This function applies verified PayHere webhook transitions atomically and idempotently inside a transaction.
+export async function processPayHereNotification(
+  notification: PayHereNotifyInput,
+): Promise<PayHereNotificationResult> {
+  return prisma.$transaction(async (tx) => {
+    // This query loads only order verification and variant restock fields by public orderNo.
+    const order = await tx.order.findUnique({
+      where: { orderNo: notification.order_id },
+      select: {
+        id: true,
+        orderNo: true,
+        totalLkr: true,
+        status: true,
+        paymentMethod: true,
+        paymentStatus: true,
+        items: {
+          select: {
+            variantId: true,
+            quantity: true,
+          },
+        },
+      },
+    });
+
+    if (!order) {
+      throw new OrderServiceError("NOT_FOUND", "Order was not found.", 404);
+    }
+
+    if (order.paymentMethod !== "PAYHERE") {
+      throw new OrderServiceError("VALIDATION_ERROR", "Order is not configured for PayHere payment.", 400);
+    }
+
+    // This check rejects tampered webhook amounts that do not match the server-computed whole-LKR total.
+    const expectedAmount = formatPayHereAmount(order.totalLkr);
+    if (notification.payhere_amount !== expectedAmount) {
+      throw new OrderServiceError("VALIDATION_ERROR", "Payment amount mismatch.", 400);
+    }
+
+    // This branch transitions an unpaid pending order to PAID and PROCESSING once on PayHere status 2.
+    if (notification.status_code === "2") {
+      const updated = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          paymentMethod: "PAYHERE",
+          paymentStatus: "UNPAID",
+          status: "PENDING",
+        },
+        data: {
+          paymentStatus: "PAID",
+          status: "PROCESSING",
+        },
+      });
+
+      return {
+        orderNo: order.orderNo,
+        outcome: updated.count === 1 ? "PAID" : "ALREADY_PROCESSED",
+      };
+    }
+
+    // This branch cancels an unpaid pending order and restores variant stock once on canceled (-1) or failed (-2).
+    if (notification.status_code === "-1" || notification.status_code === "-2") {
+      const updated = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          paymentMethod: "PAYHERE",
+          paymentStatus: "UNPAID",
+          status: "PENDING",
+        },
+        data: {
+          paymentStatus: "FAILED",
+          status: "CANCELLED",
+        },
+      });
+
+      if (updated.count === 1) {
+        // This loop restores each purchased variant's stock atomically inside the same transaction.
+        for (const item of order.items) {
+          await tx.productVariant.updateMany({
+            where: { id: item.variantId },
+            data: { stock: { increment: item.quantity } },
+          });
+        }
+        return { orderNo: order.orderNo, outcome: "CANCELLED_AND_RESTOCKED" };
+      }
+
+      return { orderNo: order.orderNo, outcome: "ALREADY_PROCESSED" };
+    }
+
+    // This branch records chargebacks (-3) as FAILED without auto-restocking because items may already be shipped or delivered.
+    if (notification.status_code === "-3") {
+      const updated = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          paymentMethod: "PAYHERE",
+          paymentStatus: { not: "FAILED" },
+        },
+        data: {
+          paymentStatus: "FAILED",
+        },
+      });
+
+      return {
+        orderNo: order.orderNo,
+        outcome: updated.count === 1 ? "CHARGEDBACK" : "ALREADY_PROCESSED",
+      };
+    }
+
+    // This branch leaves pending notifications (status 0) unchanged and acknowledges them cleanly.
+    return { orderNo: order.orderNo, outcome: "PENDING" };
   });
 }
