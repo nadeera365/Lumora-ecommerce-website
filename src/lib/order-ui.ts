@@ -10,6 +10,32 @@ export type PaymentMethodValue = "COD" | "PAYHERE";
 // This union lists the server-owned payment statuses returned by Module 4A order endpoints.
 export type PaymentStatusValue = "UNPAID" | "PAID" | "FAILED";
 
+// This union lists the safe URL notice states used when returning from PayHere Hosted Checkout.
+export type PayHereNoticeState = "return" | "cancelled";
+
+// This interface describes the server-signed PayHere Hosted Checkout POST payload returned by POST /api/orders.
+export interface ClientPayHereCheckout {
+  actionUrl: string;
+  fields: Record<string, string>;
+}
+
+// This pattern mirrors the server orderNoSchema validation rule for safe client link construction.
+export const SAFE_ORDER_NO_PATTERN = /^[A-Z0-9-]{4,40}$/i;
+
+// This helper validates whether a query string order number matches Lumora's safe orderNo format.
+export function normalizeSafeOrderNo(rawValue?: string | null): string {
+  const trimmed = (rawValue ?? "").trim().toUpperCase();
+  return SAFE_ORDER_NO_PATTERN.test(trimmed) ? trimmed : "";
+}
+
+// This helper normalizes PayHere return or cancel query flags without ever marking an order paid.
+export function parsePayHereNoticeParam(rawValue?: string | null): PayHereNoticeState | undefined {
+  const normalized = (rawValue ?? "").trim().toLowerCase();
+  if (normalized === "return" || normalized === "success") return "return";
+  if (normalized === "cancelled" || normalized === "cancel") return "cancelled";
+  return undefined;
+}
+
 // This interface describes one immutable order line item snapshot returned by order APIs.
 export interface ClientOrderItem {
   id: string;

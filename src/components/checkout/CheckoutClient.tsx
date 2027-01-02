@@ -1,12 +1,13 @@
 "use client";
 
-// This file renders the storefront COD checkout form, authoritative cart summary, and order confirmation view.
+// This file renders the storefront COD and PayHere checkout form, authoritative cart summary, and order confirmation view.
 import Link from "next/link";
 import { AlertTriangle, Banknote, CheckCircle2, CreditCard, Lock, ShoppingBag } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useOptionalCustomerAuthModal } from "@/components/auth/CustomerAuthModalContext";
 import { useCart } from "@/components/cart/CartProvider";
 import { PillAction } from "@/components/common";
+import { PayHereNoticeBanner } from "@/components/orders/PayHereNoticeBanner";
 import { SafeImage } from "@/components/shop/SafeImage";
 import { Badge, Button, Card, CardContent, CardFooter, CardHeader, CardTitle, EmptyState, Input } from "@/components/ui";
 import { formatLkr } from "@/lib/currency";
@@ -15,13 +16,63 @@ import {
   getOrderStatusBadgeVariant,
   getPaymentStatusBadgeVariant,
   type ClientOrder,
+  type ClientPayHereCheckout,
+  type PayHereNoticeState,
+  type PaymentMethodValue,
 } from "@/lib/order-ui";
+
+// This interface defines server-derived PayHere availability and safe return/cancel notice props.
+export interface CheckoutClientProps {
+  payhereEnabled?: boolean;
+  paymentNotice?: PayHereNoticeState;
+  paymentOrderNo?: string;
+}
 
 // This type tracks inline client validation messages for delivery contact fields.
 type CheckoutFieldErrors = Partial<Record<"name" | "email" | "phone" | "address" | "city", string>>;
 
 // This pattern checks basic email structure before calling POST /api/orders.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// This helper validates the server-signed PayHere redirect payload before creating a POST form.
+function isValidPayHereCheckout(value: unknown): value is ClientPayHereCheckout {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as { actionUrl?: unknown; fields?: unknown };
+  if (typeof candidate.actionUrl !== "string" || !candidate.actionUrl.startsWith("https://")) {
+    return false;
+  }
+  if (!candidate.fields || typeof candidate.fields !== "object" || Array.isArray(candidate.fields)) {
+    return false;
+  }
+  const entries = Object.entries(candidate.fields as Record<string, unknown>);
+  return entries.length > 0 && entries.every(([, entryValue]) => typeof entryValue === "string");
+}
+
+// This helper builds and submits a temporary hidden HTML POST form to redirect cleanly to PayHere Hosted Checkout.
+export function submitPayHereRedirectForm(actionUrl: string, fields: Record<string, string>): HTMLFormElement {
+  if (!actionUrl.startsWith("https://")) {
+    throw new Error("Invalid PayHere checkout URL.");
+  }
+
+  const form = document.createElement("form");
+  form.method = "POST";
+  form.action = actionUrl;
+  form.style.display = "none";
+  form.setAttribute("data-payhere-redirect-form", "true");
+
+  // This loop appends every server-signed PayHere checkout parameter as a hidden form input.
+  for (const [key, value] of Object.entries(fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = key;
+    input.value = value;
+    form.appendChild(input);
+  }
+
+  document.body.appendChild(form);
+  form.submit();
+  return form;
+}
 
 // This helper validates shipping fields against the Module 4A server Zod bounds.
 function validateDeliveryFields(fields: {
@@ -50,8 +101,12 @@ function validateDeliveryFields(fields: {
   return errors;
 }
 
-// This component orchestrates COD checkout without sending client-side pricing or totals to the server.
-export function CheckoutClient() {
+// This component orchestrates COD and PayHere checkout without sending client-side pricing or hashes to the server.
+export function CheckoutClient({
+  payhereEnabled = false,
+  paymentNotice,
+  paymentOrderNo,
+}: CheckoutClientProps) {
   const { cart, storedItems, loading, error: cartError, hydrated, mode, clearCart, refresh } = useCart();
   const authModal = useOptionalCustomerAuthModal();
   const [name, setName] = useState("");
@@ -59,9 +114,11 @@ export function CheckoutClient() {
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodValue>("COD");
   const [fieldErrors, setFieldErrors] = useState<CheckoutFieldErrors>({});
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [redirectingToPayHere, setRedirectingToPayHere] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<ClientOrder | null>(null);
 
   // This effect politely pre-fills name and email from the safe in-memory auth context when fields are blank.
@@ -71,15 +128,22 @@ export function CheckoutClient() {
     if (authModal.user.email) setEmail((current) => current || authModal.user?.email || "");
   }, [authModal?.user]);
 
+  // This effect resets payment selection back to COD if PayHere availability is disabled.
+  useEffect(() => {
+    if (!payhereEnabled && paymentMethod === "PAYHERE") {
+      setPaymentMethod("COD");
+    }
+  }, [payhereEnabled, paymentMethod]);
+
   // This helper clears one field error when the shopper edits that input.
   const clearFieldError = (field: keyof CheckoutFieldErrors) => {
     setFieldErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
   };
 
-  // This handler validates delivery details, posts variant IDs and quantities only, and transitions to confirmation.
+  // This handler validates delivery details, posts variant IDs and quantities only, and handles COD or PayHere redirect.
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || redirectingToPayHere) return;
 
     const validationErrors = validateDeliveryFields({ name, email, phone, address, city });
     if (Object.keys(validationErrors).length > 0) {
@@ -88,11 +152,12 @@ export function CheckoutClient() {
       return;
     }
 
+    const activePaymentMethod: PaymentMethodValue = payhereEnabled ? paymentMethod : "COD";
     setFieldErrors({});
     setSubmitError("");
     setSubmitting(true);
 
-    // This payload strictly excludes client prices, subtotals, shipping, totals, status, and userId.
+    // This payload strictly excludes client prices, subtotals, shipping, totals, hashes, status, and userId.
     const payload = {
       items: cart.items.map((item) => ({
         variantId: item.variantId,
@@ -105,9 +170,10 @@ export function CheckoutClient() {
         address: address.trim(),
         city: city.trim(),
       },
-      paymentMethod: "COD" as const,
+      paymentMethod: activePaymentMethod,
     };
 
+    let redirected = false;
     try {
       const response = await fetch("/api/orders", {
         method: "POST",
@@ -123,12 +189,40 @@ export function CheckoutClient() {
         return;
       }
 
+      if (response.status === 503) {
+        // This branch surfaces PayHere unavailability cleanly so the shopper can switch to COD or retry later.
+        setSubmitError(
+          body?.error?.message ?? "Online payment service is currently unavailable. Cash on Delivery is available.",
+        );
+        return;
+      }
+
       if (!response.ok || !body?.success || !body?.data) {
         setSubmitError(body?.error?.message ?? "Unable to place your order. Please review your details and try again.");
         if (response.status === 409) {
           // This refresh pulls updated live stock counts after an inventory conflict.
           void refresh();
         }
+        return;
+      }
+
+      // This branch validates the server-signed PayHere payload, resets client cart state, and submits the POST redirect form.
+      if (activePaymentMethod === "PAYHERE") {
+        const payhere = (body.data as { payhere?: unknown }).payhere;
+        if (!isValidPayHereCheckout(payhere)) {
+          setSubmitError("Unable to start PayHere checkout right now. Please check your order in Account or Tracking.");
+          return;
+        }
+
+        setRedirectingToPayHere(true);
+        if (mode === "database") {
+          await refresh();
+        } else {
+          await clearCart();
+        }
+
+        submitPayHereRedirectForm(payhere.actionUrl, payhere.fields);
+        redirected = true;
         return;
       }
 
@@ -142,11 +236,31 @@ export function CheckoutClient() {
         await clearCart();
       }
     } catch {
+      setRedirectingToPayHere(false);
       setSubmitError("Network error while placing your order. Please try again.");
     } finally {
-      setSubmitting(false);
+      if (!redirected) {
+        setSubmitting(false);
+      }
     }
   };
+
+  // This branch renders a calm transition screen while the browser posts the server-signed form to PayHere.
+  if (redirectingToPayHere) {
+    return (
+      <Card data-testid="payhere-redirecting">
+        <CardContent className="grid justify-items-center gap-2 py-16 text-center">
+          <Badge variant="accent">PayHere Hosted Checkout</Badge>
+          <p role="status" className="text-base font-semibold text-primary">
+            Redirecting to PayHere...
+          </p>
+          <p className="max-w-md text-sm text-muted">
+            Please wait while we transfer you securely to PayHere to complete your payment in Sri Lankan Rupees.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
 
   // This branch renders the completed order confirmation summary with tracking and account links.
   if (confirmedOrder) {
@@ -259,48 +373,60 @@ export function CheckoutClient() {
   // This branch renders a clean status card while initial cart validation completes.
   if (!hydrated || (loading && cart.items.length === 0 && !cartError)) {
     return (
-      <Card>
-        <CardContent className="py-16 text-center">
-          <p role="status" className="text-sm font-medium text-muted">Preparing your checkout...</p>
-        </CardContent>
-      </Card>
+      <div className="grid gap-6">
+        <PayHereNoticeBanner notice={paymentNotice} orderNo={paymentOrderNo} />
+        <Card>
+          <CardContent className="py-16 text-center">
+            <p role="status" className="text-sm font-medium text-muted">Preparing your checkout...</p>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 
-  // This branch guides shoppers back to the catalog when the shopping bag is empty.
+  // This branch guides shoppers back to the catalog when the shopping bag is empty while preserving PayHere notices.
   if (cart.items.length === 0 && storedItems.length === 0) {
     return (
-      <EmptyState
-        icon={<ShoppingBag size={22} aria-hidden="true" />}
-        title="Your cart is empty"
-        description="Add clothing items to your shopping bag before checking out."
-        action={
-          <PillAction href="/shop" variant="solid" size="md">
-            Shop Clothing
-          </PillAction>
-        }
-      />
+      <div className="grid gap-6">
+        <PayHereNoticeBanner notice={paymentNotice} orderNo={paymentOrderNo} />
+        <EmptyState
+          icon={<ShoppingBag size={22} aria-hidden="true" />}
+          title="Your cart is empty"
+          description="Add clothing items to your shopping bag before checking out."
+          action={
+            <PillAction href="/shop" variant="solid" size="md">
+              Shop Clothing
+            </PillAction>
+          }
+        />
+      </div>
     );
   }
 
   // This branch blocks checkout when any line item is unavailable or exceeds live stock.
   if (cart.hasIssues || !cart.isValid) {
     return (
-      <EmptyState
-        icon={<AlertTriangle size={22} aria-hidden="true" />}
-        title="Review your cart before checkout"
-        description="One or more items in your bag are out of stock or exceed current inventory. Update your cart to continue."
-        action={
-          <PillAction href="/cart" variant="solid" size="md">
-            Return to Cart
-          </PillAction>
-        }
-      />
+      <div className="grid gap-6">
+        <PayHereNoticeBanner notice={paymentNotice} orderNo={paymentOrderNo} />
+        <EmptyState
+          icon={<AlertTriangle size={22} aria-hidden="true" />}
+          title="Review your cart before checkout"
+          description="One or more items in your bag are out of stock or exceed current inventory. Update your cart to continue."
+          action={
+            <PillAction href="/cart" variant="solid" size="md">
+              Return to Cart
+            </PillAction>
+          }
+        />
+      </div>
     );
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[1.5fr_1fr] lg:items-start">
+    <div className="grid gap-6">
+      <PayHereNoticeBanner notice={paymentNotice} orderNo={paymentOrderNo} />
+
+      <div className="grid gap-8 lg:grid-cols-[1.5fr_1fr] lg:items-start">
       {/* This form captures validated delivery details and Cash on Delivery selection. */}
       <form noValidate onSubmit={handleSubmit} className="grid gap-6">
         <Card>
@@ -391,7 +517,7 @@ export function CheckoutClient() {
           </CardContent>
         </Card>
 
-        {/* This card limits payment selection strictly to COD while flagging PayHere as upcoming. */}
+        {/* This card allows COD selection and enables PayHere Hosted Checkout only when server config is active. */}
         <Card>
           <CardHeader>
             <CardTitle>Payment Method</CardTitle>
@@ -400,13 +526,19 @@ export function CheckoutClient() {
             </p>
           </CardHeader>
           <CardContent className="grid gap-3">
-            <label className="flex cursor-pointer items-start gap-3 rounded-xl border-2 border-primary bg-background p-4">
+            <label
+              className={`flex cursor-pointer items-start gap-3 rounded-xl p-4 transition ${
+                paymentMethod === "COD"
+                  ? "border-2 border-primary bg-background"
+                  : "border border-border bg-surface/60 hover:border-accent"
+              }`}
+            >
               <input
                 type="radio"
                 name="paymentMethod"
                 value="COD"
-                checked
-                readOnly
+                checked={paymentMethod === "COD"}
+                onChange={() => setPaymentMethod("COD")}
                 className="mt-1 accent-primary"
               />
               <div className="flex-1">
@@ -421,29 +553,58 @@ export function CheckoutClient() {
               </div>
             </label>
 
-            <div
-              aria-disabled="true"
-              className="flex items-start gap-3 rounded-xl border border-border bg-surface/60 p-4 opacity-70"
-            >
-              <input
-                type="radio"
-                name="paymentMethod"
-                value="PAYHERE"
-                disabled
-                aria-label="PayHere Online Checkout (coming soon)"
-                className="mt-1"
-              />
-              <div className="flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <CreditCard size={16} aria-hidden="true" className="text-muted" />
-                  <span className="text-sm font-semibold text-muted">PayHere Hosted Checkout</span>
-                  <Badge variant="warning">Coming in Module 4B-2</Badge>
+            {payhereEnabled ? (
+              <label
+                className={`flex cursor-pointer items-start gap-3 rounded-xl p-4 transition ${
+                  paymentMethod === "PAYHERE"
+                    ? "border-2 border-primary bg-background"
+                    : "border border-border bg-surface/60 hover:border-accent"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="paymentMethod"
+                  value="PAYHERE"
+                  checked={paymentMethod === "PAYHERE"}
+                  onChange={() => setPaymentMethod("PAYHERE")}
+                  className="mt-1 accent-primary"
+                />
+                <div className="flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CreditCard size={16} aria-hidden="true" className="text-primary" />
+                    <span className="text-sm font-semibold text-primary">PayHere (Card / Bank / Wallet)</span>
+                    <Badge variant="accent">Hosted Checkout</Badge>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-muted">
+                    Redirect securely to PayHere Hosted Checkout to pay in whole Sri Lankan Rupees.
+                  </p>
                 </div>
-                <p className="mt-1 text-xs leading-5 text-muted">
-                  Secure redirect-based online payments via PayHere will be enabled in the next release.
-                </p>
+              </label>
+            ) : (
+              <div
+                aria-disabled="true"
+                className="flex items-start gap-3 rounded-xl border border-border bg-surface/60 p-4 opacity-70"
+              >
+                <input
+                  type="radio"
+                  name="paymentMethod"
+                  value="PAYHERE"
+                  disabled
+                  aria-label="PayHere (Card / Bank / Wallet)"
+                  className="mt-1"
+                />
+                <div className="flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CreditCard size={16} aria-hidden="true" className="text-muted" />
+                    <span className="text-sm font-semibold text-muted">PayHere (Card / Bank / Wallet)</span>
+                    <Badge variant="warning">Unavailable</Badge>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-muted">
+                    PayHere sandbox keys are not configured yet — Cash on Delivery is available.
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
           </CardContent>
         </Card>
 
@@ -464,7 +625,9 @@ export function CheckoutClient() {
             disabled={submitting || loading}
             leadingIcon={<Lock size={15} aria-hidden="true" />}
           >
-            Place COD Order ({formatLkr(cart.totalLkr)})
+            {paymentMethod === "PAYHERE" && payhereEnabled
+              ? `Continue to PayHere (${formatLkr(cart.totalLkr)})`
+              : `Place COD Order (${formatLkr(cart.totalLkr)})`}
           </Button>
         </div>
       </form>
@@ -519,6 +682,7 @@ export function CheckoutClient() {
           </CardContent>
         </Card>
       </aside>
+      </div>
     </div>
   );
 }

@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { CheckCircle2, Clock, Package, Search, Truck, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { PayHereNoticeBanner } from "@/components/orders/PayHereNoticeBanner";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input } from "@/components/ui";
 import { formatLkr } from "@/lib/currency";
 import {
@@ -12,6 +13,7 @@ import {
   getPaymentStatusBadgeVariant,
   ORDER_TIMELINE_STEPS,
   type OrderStatusValue,
+  type PayHereNoticeState,
   type PublicOrderTracking,
 } from "@/lib/order-ui";
 
@@ -33,7 +35,13 @@ function getTimelineIndex(status: OrderStatusValue): number {
 }
 
 // This component queries GET /api/orders/track/[orderNo] and renders non-PII fulfillment progress.
-export function OrderTrackingClient({ initialOrderNo = "" }: { initialOrderNo?: string }) {
+export function OrderTrackingClient({
+  initialOrderNo = "",
+  paymentNotice,
+}: {
+  initialOrderNo?: string;
+  paymentNotice?: PayHereNoticeState;
+}) {
   const [orderNoInput, setOrderNoInput] = useState(initialOrderNo);
   const [tracking, setTracking] = useState<PublicOrderTracking | null>(null);
   const [loading, setLoading] = useState(false);
@@ -85,6 +93,8 @@ export function OrderTrackingClient({ initialOrderNo = "" }: { initialOrderNo?: 
 
   return (
     <div className="grid gap-6">
+      <PayHereNoticeBanner notice={paymentNotice} orderNo={initialOrderNo} />
+
       {/* This card captures the public order number used to query fulfillment status. */}
       <Card>
         <CardHeader>

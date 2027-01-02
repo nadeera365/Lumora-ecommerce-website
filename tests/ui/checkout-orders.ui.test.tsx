@@ -1,7 +1,7 @@
-// This suite verifies Cart -> Checkout navigation, COD CheckoutClient, OrderTrackingClient, and AccountOrdersClient flows.
+// This suite verifies Cart -> Checkout navigation, COD and PayHere CheckoutClient, OrderTrackingClient, and AccountOrdersClient flows.
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CustomerAuthModalProvider } from "@/components/auth/CustomerAuthModalContext";
 import { CartClient } from "@/components/cart/CartClient";
 import { CartProvider } from "@/components/cart/CartProvider";
@@ -112,6 +112,12 @@ const sampleOrder: ClientOrder = {
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
+});
+
+// This teardown removes any temporary PayHere redirect forms appended during jsdom tests.
+afterEach(() => {
+  document.querySelectorAll("form[data-payhere-redirect-form='true']").forEach((node) => node.remove());
+  vi.restoreAllMocks();
 });
 
 describe("CartClient checkout navigation gating", () => {
@@ -436,5 +442,209 @@ describe("AccountOrdersClient order history and empty state", () => {
     render(<AccountOrdersClient />);
     expect(await screen.findByText("No orders yet")).toBeVisible();
     expect(screen.getByRole("link", { name: /Shop Clothing/i })).toHaveAttribute("href", "/shop");
+  });
+});
+
+describe("Module 4B-2C PayHere Checkout UI and Safe Return/Cancel Views", () => {
+  // This fixture defines a server-signed PayHere redirect payload returned on 201 POST /api/orders.
+  const signedPayHereResponse = {
+    ...sampleOrder,
+    id: "ord_ph_ui_1",
+    orderNo: "LUM-20270102-11223344",
+    paymentMethod: "PAYHERE" as const,
+    paymentStatus: "UNPAID" as const,
+    payhere: {
+      actionUrl: "https://sandbox.payhere.lk/pay/checkout",
+      fields: {
+        merchant_id: "1211149",
+        return_url: "https://lumora.example.lk/tracking?orderNo=LUM-20270102-11223344&payment=return",
+        cancel_url: "https://lumora.example.lk/checkout?payment=cancelled&orderNo=LUM-20270102-11223344",
+        notify_url: "https://lumora.example.lk/api/payments/payhere/notify",
+        order_id: "LUM-20270102-11223344",
+        items: "Cotton Tee (M) x2",
+        currency: "LKR",
+        amount: "9000.00",
+        first_name: "Nadia",
+        last_name: "Perera",
+        email: "nadia@example.com",
+        phone: "+94771234567",
+        address: "42 Galle Road, Colombo 03",
+        city: "Colombo",
+        country: "Sri Lanka",
+        hash: "AABBCCDDEEFF00112233445566778899",
+      },
+    },
+  };
+
+  // This case verifies payhereEnabled={false} disables PayHere selection and displays the sandbox notice.
+  it("keeps PayHere disabled with sandbox notice when payhereEnabled is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/cart") {
+          return jsonResponse({ success: true, data: { ...makeResolvedCart([makeValidatedItem()]), source: "database" } });
+        }
+        return jsonResponse({ success: false }, 404);
+      }),
+    );
+
+    render(
+      <CustomerAuthModalProvider initialUser={{ id: "cust_1", name: "Nadia Perera", email: "nadia@example.com", role: "CUSTOMER" }}>
+        <CartProvider>
+          <CheckoutClient payhereEnabled={false} />
+        </CartProvider>
+      </CustomerAuthModalProvider>,
+    );
+
+    const payhereRadio = await screen.findByRole("radio", { name: /PayHere \(Card \/ Bank \/ Wallet\)/i });
+    expect(payhereRadio).toBeDisabled();
+    expect(screen.getByText(/PayHere sandbox keys are not configured yet — Cash on Delivery is available/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: /Place COD Order/i })).toBeEnabled();
+  });
+
+  // This case verifies payhereEnabled={true} handles 503 safely and submits the hidden signed POST form on 201.
+  it("handles 503 cleanly and submits the server-signed hidden POST form on PayHere 201", async () => {
+    const user = userEvent.setup({ delay: null });
+    const submitSpy = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
+    const capturedBodies: Record<string, unknown>[] = [];
+    let attempt = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/cart") {
+          const items = attempt >= 2 ? [] : [makeValidatedItem()];
+          return jsonResponse({ success: true, data: { ...makeResolvedCart(items), source: "database" } });
+        }
+        if (url === "/api/orders" && init?.method === "POST") {
+          attempt += 1;
+          capturedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          if (attempt === 1) {
+            return jsonResponse(
+              { success: false, error: { code: "SERVICE_UNAVAILABLE", message: "Online payment service is currently unavailable." } },
+              503,
+            );
+          }
+          return jsonResponse({ success: true, data: signedPayHereResponse }, 201);
+        }
+        return jsonResponse({ success: false }, 404);
+      }),
+    );
+
+    render(
+      <CustomerAuthModalProvider initialUser={{ id: "cust_1", name: "Nadia Perera", email: "nadia@example.com", role: "CUSTOMER" }}>
+        <CartProvider>
+          <CheckoutClient payhereEnabled />
+        </CartProvider>
+      </CustomerAuthModalProvider>,
+    );
+
+    expect(await screen.findByDisplayValue("Nadia Perera")).toBeVisible();
+    await user.type(screen.getByLabelText("Phone number"), "+94771234567");
+    await user.type(screen.getByLabelText("Delivery address"), "42 Galle Road, Colombo 03");
+    await user.type(screen.getByLabelText("City"), "Colombo");
+
+    const payhereRadio = screen.getByRole("radio", { name: /PayHere \(Card \/ Bank \/ Wallet\)/i });
+    expect(payhereRadio).toBeEnabled();
+    await user.click(payhereRadio);
+
+    const continueButton = screen.getByRole("button", { name: /Continue to PayHere/i });
+    expect(continueButton).toBeEnabled();
+
+    // First submit returns 503: alert shows cleanly and submit re-enables.
+    await user.click(continueButton);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Online payment service is currently unavailable.");
+    await waitFor(() => expect(continueButton).toBeEnabled());
+    expect(submitSpy).not.toHaveBeenCalled();
+
+    // Second submit returns 201 with signed PayHere payload and builds/submits the hidden POST form.
+    await user.click(continueButton);
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("payhere-redirecting")).toHaveTextContent("Redirecting to PayHere...");
+
+    expect(capturedBodies).toHaveLength(2);
+    expect(capturedBodies[1]).toEqual({
+      items: [{ variantId: "var_tee_m", quantity: 2 }],
+      customer: {
+        name: "Nadia Perera",
+        email: "nadia@example.com",
+        phone: "+94771234567",
+        address: "42 Galle Road, Colombo 03",
+        city: "Colombo",
+      },
+      paymentMethod: "PAYHERE",
+    });
+    expect(capturedBodies[1]).not.toHaveProperty("priceLkr");
+    expect(capturedBodies[1]).not.toHaveProperty("totalLkr");
+    expect(capturedBodies[1]).not.toHaveProperty("hash");
+
+    const redirectForm = document.querySelector("form[data-payhere-redirect-form='true']") as HTMLFormElement | null;
+    expect(redirectForm).not.toBeNull();
+    expect(redirectForm?.method.toUpperCase()).toBe("POST");
+    expect(redirectForm?.action).toBe("https://sandbox.payhere.lk/pay/checkout");
+
+    const hiddenInputs = Array.from(redirectForm?.querySelectorAll("input[type='hidden']") ?? []) as HTMLInputElement[];
+    const submittedFields = Object.fromEntries(hiddenInputs.map((input) => [input.name, input.value]));
+    expect(submittedFields).toEqual(signedPayHereResponse.payhere.fields);
+  });
+
+  // This case verifies return and cancel notices stay honest and never claim verified payment from URL params alone.
+  it("renders honest awaiting-confirmation return notice on tracking and calm cancel notice on checkout", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/orders/track/LUM-20270102-11223344") {
+          return jsonResponse({
+            success: true,
+            data: {
+              orderNo: "LUM-20270102-11223344",
+              status: "PENDING",
+              paymentStatus: "UNPAID",
+              createdAt: "2027-01-02T05:00:00.000Z",
+            },
+          });
+        }
+        if (url === "/api/cart") {
+          return jsonResponse({ success: true, data: { ...makeResolvedCart([]), source: "database" } });
+        }
+        return jsonResponse({ success: false }, 404);
+      }),
+    );
+
+    const { unmount } = render(
+      <OrderTrackingClient initialOrderNo="LUM-20270102-11223344" paymentNotice="return" />,
+    );
+
+    const returnNotice = screen.getByTestId("payhere-return-notice");
+    expect(returnNotice).toHaveTextContent(
+      "Payment submitted — awaiting server confirmation from PayHere. Check live order status below or in your Account.",
+    );
+    expect(returnNotice.textContent).not.toMatch(/payment verified/i);
+    expect(screen.getByRole("link", { name: /Track Order/i })).toHaveAttribute(
+      "href",
+      "/tracking?orderNo=LUM-20270102-11223344",
+    );
+    expect(screen.getAllByRole("link", { name: /My Account/i })[0]).toHaveAttribute("href", "/account");
+    expect(await screen.findByText("Payment: UNPAID")).toBeVisible();
+    unmount();
+
+    render(
+      <CustomerAuthModalProvider initialUser={{ id: "cust_1", name: "Nadia Perera", email: "nadia@example.com", role: "CUSTOMER" }}>
+        <CartProvider>
+          <CheckoutClient payhereEnabled paymentNotice="cancelled" paymentOrderNo="LUM-20270102-11223344" />
+        </CartProvider>
+      </CustomerAuthModalProvider>,
+    );
+
+    const cancelNotice = await screen.findByTestId("payhere-cancel-notice");
+    expect(cancelNotice).toHaveTextContent(/cancelled or left incomplete/i);
+    expect(cancelNotice.textContent).not.toMatch(/payment verified/i);
+    expect(screen.getByRole("link", { name: /Track Order/i })).toHaveAttribute(
+      "href",
+      "/tracking?orderNo=LUM-20270102-11223344",
+    );
+    expect(screen.getByRole("link", { name: /My Account/i })).toHaveAttribute("href", "/account");
   });
 });

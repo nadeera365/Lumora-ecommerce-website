@@ -195,7 +195,7 @@ export function buildPayHereCheckoutPayload(order: PayHereOrderSummary): PayHere
     actionUrl: getPayHereCheckoutUrl(config.mode),
     fields: {
       merchant_id: config.merchantId,
-      return_url: `${config.appBaseUrl}/tracking?orderNo=${encodedOrderNo}`,
+      return_url: `${config.appBaseUrl}/tracking?orderNo=${encodedOrderNo}&payment=return`,
       cancel_url: `${config.appBaseUrl}/checkout?payment=cancelled&orderNo=${encodedOrderNo}`,
       notify_url: `${config.appBaseUrl}/api/payments/payhere/notify`,
       order_id: order.orderNo,

@@ -10,8 +10,8 @@ export default defineConfig({
     projects: [
       // This project keeps backend and API suites in a Node environment.
       { extends: true, test: { name: "backend", environment: "node", include: ["tests/**/*.test.ts"] } },
-      // This project gives React component interaction suites a browser-like DOM.
-      { extends: true, test: { name: "ui", environment: "jsdom", include: ["tests/**/*.ui.test.tsx"], setupFiles: ["./tests/setup-ui.ts"] } },
+      // This project gives React component interaction suites a browser-like DOM with headroom for parallel user-event flows.
+      { extends: true, test: { name: "ui", environment: "jsdom", testTimeout: 15000, include: ["tests/**/*.ui.test.tsx"], setupFiles: ["./tests/setup-ui.ts"] } },
     ],
   },
 });

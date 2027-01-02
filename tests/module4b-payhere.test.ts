@@ -337,7 +337,7 @@ describe("Module 4B-2B authenticated PayHere initiation on POST /api/orders", ()
     expect(body.data.payhere.actionUrl).toBe("https://sandbox.payhere.lk/pay/checkout");
     expect(body.data.payhere.fields).toMatchObject({
       merchant_id: TEST_MERCHANT_ID,
-      return_url: `${TEST_APP_URL}/tracking?orderNo=LUM-20270102-11223344`,
+      return_url: `${TEST_APP_URL}/tracking?orderNo=LUM-20270102-11223344&payment=return`,
       cancel_url: `${TEST_APP_URL}/checkout?payment=cancelled&orderNo=LUM-20270102-11223344`,
       notify_url: `${TEST_APP_URL}/api/payments/payhere/notify`,
       order_id: "LUM-20270102-11223344",
